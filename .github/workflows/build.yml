@@ -1,0 +1,71 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Libraries
+        run: python -m pip install --upgrade pyinstaller PySide6 yt-dlp playwright HdRezkaApi beautifulsoup4 imageio-ffmpeg requests
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path perfora/__init__.py -Pattern 'VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "value=$v" >> $env:GITHUB_OUTPUT
+
+      - name: App folder
+        run: python -m PyInstaller --noconfirm Perfora.spec
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $v = "${{ steps.version.outputs.value }}"
+          & $iscc /Q "/DMyVersion=$v" "/DSourceDir=dist\Perfora-$v-win64" installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive -Path "dist\Perfora-$v-win64" -DestinationPath "Perfora-$v-win64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Perfora-${{ steps.version.outputs.value }}
+          path: |
+            Perfora-${{ steps.version.outputs.value }}-setup.exe
+            Perfora-${{ steps.version.outputs.value }}-win64.zip
+
+      - name: Publish to the builds branch
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.value }}"
+          $out = Join-Path $env:RUNNER_TEMP "builds"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "Perfora-$v-setup.exe" $out
+          $zip = Get-Item "Perfora-$v-win64.zip"
+          if ($zip.Length -lt 95MB) { Copy-Item $zip $out }
+          Set-Location $out
+          git init -q -b builds
+          git config user.name "vkardin"
+          git config user.email "vkardin@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Perfora $v (${{ github.sha }})"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" builds

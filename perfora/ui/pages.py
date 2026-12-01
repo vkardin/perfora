@@ -1,12 +1,13 @@
 import hashlib
+import time
 import subprocess
 import threading
 import json
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QGuiApplication, QIcon, QImageReader, QPainter, QTextCursor, QPainterPath, QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListView, QListWidget,
+from PySide6.QtGui import QColor, QFont, QPen, QGuiApplication, QIcon, QImageReader, QPainter, QTextCursor, QPainterPath, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListView, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox,
                                QPlainTextEdit, QProgressBar, QScrollArea, QVBoxLayout, QWidget)
 
@@ -207,6 +208,182 @@ class SubscriptionsPage(Page):
             self.shown()
 
 
+# --------------------------------------------------------------------- history
+STATE_TEXT = {"done": "скачано", "error": "ошибка", "browser": "сайт просил проверку", "paused": "на паузе",
+              "cancelled": "отменено", "running": "качается", "queued": "в очереди"}
+FILTERS = (("all", "Всё"), ("series", "Сериалы"), ("film", "Фильмы"), ("video", "Видео"), ("watched", "Просмотрено"))
+
+
+def day(timestamp):
+    if not timestamp:
+        return ""
+    now = time.localtime()
+    then = time.localtime(timestamp)
+    if then.tm_year == now.tm_year and then.tm_yday == now.tm_yday:
+        return time.strftime("сегодня в %H:%M", then)
+    if then.tm_year == now.tm_year and then.tm_yday == now.tm_yday - 1:
+        return time.strftime("вчера в %H:%M", then)
+    return time.strftime("%d.%m.%Y", then)
+
+
+class HistoryPage(Page):
+    """Everything ever downloaded — it stays here when the files are deleted, ready to download again."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx, "История", None)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.filter = QLineEdit()
+        self.filter.setPlaceholderText("Найти в истории")
+        self.filter.setClearButtonEnabled(True)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(150)
+        self._timer.timeout.connect(self.render)
+        self.filter.textChanged.connect(lambda _text: self._timer.start())
+        top.addWidget(self.filter, 1)
+        self.kind = Segmented(FILTERS, ctx.settings.get("history_filter", "all"))
+        self.kind.changed.connect(self.on_kind)
+        top.addWidget(self.kind)
+        top.addWidget(button("Очистить", self.clear_all, "Quiet"))
+        self.outer.addLayout(top)
+        self.summary = label("", "Hint")
+        self.outer.addWidget(self.summary)
+        self.scroll, self.rows = scroll_list()
+        self.outer.addWidget(self.scroll, 1)
+
+    def shown(self):
+        self.render()
+
+    def on_kind(self, value):
+        self.ctx.settings["history_filter"] = value
+        self.ctx.settings.save()
+        self.render()
+
+    def files_of(self, item):
+        """Video files of this download that are still on disk."""
+        found = []
+        for raw in item.get("paths") or []:
+            path = Path(raw)
+            try:
+                if path.is_file():
+                    found.append(path)
+                elif path.is_dir():
+                    found += sorted(p for p in path.iterdir() if p.suffix.lower() in library.VIDEO | library.AUDIO)
+            except OSError:
+                continue
+        return list(dict.fromkeys(found))
+
+    def watched_gone(self, item):
+        """Watched marks survive deleting the files: count them by the recorded paths."""
+        media = library.VIDEO | library.AUDIO
+        total = 0
+        for raw in item.get("paths") or []:
+            path = Path(raw)
+            total += self.ctx.watched.is_watched(path) if path.suffix.lower() in media else self.ctx.watched.under(path)
+        return total
+
+    def matches(self, item, query, kind):
+        if query and query not in (item.get("title", "") + " " + item["url"]).lower():
+            return False
+        if kind == "series":
+            return item.get("kind") == "series"
+        if kind == "film":
+            return item.get("kind") == "film"
+        if kind == "video":
+            return item.get("kind") not in ("series", "film")
+        return True
+
+    def render(self):
+        clear(self.rows)
+        history = self.ctx.history.items
+        query = self.filter.text().strip().lower()
+        kind = self.kind.value()
+        shown = 0
+        for item in history:
+            if not self.matches(item, query, kind):
+                continue
+            files = self.files_of(item)
+            watched = self.ctx.watched.count(files) if files else self.watched_gone(item)
+            if kind == "watched" and not watched:
+                continue
+            shown += 1
+            if shown > 300:
+                break
+            self.rows.insertWidget(self.rows.count() - 1, self.row(item, files, watched))
+        if not history:
+            self.rows.insertWidget(0, label("Здесь будет всё, что ты скачивал: ссылки, сезоны, озвучки. "
+                                            "Даже если файлы потом удалишь, отсюда можно скачать заново.",
+                                            "Empty", wrap=True))
+        elif not shown:
+            self.rows.insertWidget(0, label("Ничего не нашлось.", "Empty"))
+        total = len(history)
+        self.summary.setText(f"Всего записей: {total}" if total else "")
+
+    def row(self, item, files, watched):
+        row = Row()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(4, 12, 4, 12)
+        layout.setSpacing(6)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        text.addWidget(label(item.get("title") or item["url"], "MediaTitle", wrap=True))
+        meta = [item.get("source") or ""]
+        if item.get("season") and item.get("kind") == "series":
+            meta.append(f"сезон {item['season']}")
+        voice = (item.get("voice") or "").split(" — ", 1)[-1].strip()
+        if voice:
+            meta.append(voice)
+        if item.get("audio_only"):
+            meta.append("только звук")
+        elif item.get("quality"):
+            meta.append(f"{item['quality']}p")
+        meta.append(day(item.get("done_at") or item.get("updated")))
+        state = item.get("state", "")
+        if state != "done":
+            meta.append(STATE_TEXT.get(state, state))
+        if item.get("paths"):
+            if files:
+                meta.append(f"на диске: {len(files)}" if len(files) > 1 else "файл на месте")
+            elif state == "done":
+                meta.append("файлы удалены")
+        if watched:
+            meta.append(f"просмотрено: {watched}" if len(files) != 1 else "просмотрено")
+        text.addWidget(label(" · ".join(part for part in meta if part), "MediaMeta", wrap=True))
+        layout.addLayout(text, 1)
+        if files:
+            layout.addWidget(icon_button("play", "Смотреть: открыть первое непросмотренное",
+                                         lambda _=False, f=files: self.ctx.play_next(f)))
+            layout.addWidget(icon_button("folder", "Показать в папке",
+                                         lambda _=False, f=files[0]: self.ctx.reveal(f)))
+        again = "Докачать" if files and state != "done" else "Скачать снова"
+        layout.addWidget(button(again, lambda _=False, i=item: self.ctx.download_again(i), "Quiet",
+                                tip="Уже скачанные серии пропускаются"))
+        layout.addWidget(icon_button("copy", "Скопировать ссылку", lambda _=False, i=item: self.copy(i)))
+        layout.addWidget(icon_button("delete", "Убрать из истории (файлы не трогаются)",
+                                     lambda _=False, i=item: self.remove(i), danger=True))
+        row.on_double_click = lambda i=item: self.ctx.open_in_downloads(i["url"], i.get("title"))
+        row.setToolTip(f"{item['url']}\nДвойной щелчок — вставить ссылку в «Загрузки»")
+        return row
+
+    def copy(self, item):
+        QGuiApplication.clipboard().setText(item["url"])
+        self.ctx._last_clip = item["url"]          # do not offer it back as a "new" link
+        self.ctx.status("Ссылка скопирована")
+
+    def remove(self, item):
+        self.ctx.history.remove(item)
+        self.render()
+
+    def clear_all(self):
+        if not self.ctx.history.items:
+            return
+        if QMessageBox.question(self, "История", "Очистить всю историю загрузок? Файлы и отметки "
+                                "«просмотрено» останутся.") == QMessageBox.StandardButton.Yes:
+            self.ctx.history.clear()
+            self.render()
+
+
 # --------------------------------------------------------------------- library
 class LibraryPage(Page):
     """Poster wall: covers from the engines, otherwise a frame grabbed from the video."""
@@ -247,7 +424,7 @@ class LibraryPage(Page):
         self.grid.verticalScrollBar().setSingleStep(24)
         self.grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.grid.customContextMenuRequested.connect(self.menu)
-        self.grid.itemDoubleClicked.connect(lambda item: self.ctx.open_path(item.data(Qt.ItemDataRole.UserRole).files[0]))
+        self.grid.itemDoubleClicked.connect(self.watch)
         self.outer.addWidget(self.grid, 1)
         self.empty = label("Здесь будут обложки всего, что скачано. Пока пусто.", "Empty", wrap=True)
         self.outer.addWidget(self.empty)
@@ -325,17 +502,14 @@ class LibraryPage(Page):
         self.thumb_queue.clear()
         self.cover_queue.clear()
         titles = self.sorted_titles()[:1500]
-        kinds = {"series": "сериал", "film": "фильм", "audio": "звук"}
         for title in titles:
-            meta = kinds[title.kind] + (f", {len(title.files)} файлов" if len(title.files) > 1 else "")
-            item = QListWidgetItem(f"{title.name}\n{meta}")
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, title)
-            item.setToolTip(f"{title.name}\n{meta}, {library.human_size(title.size)}\n"
-                            f"Двойной щелчок — открыть, правый — действия")
+            self.describe(item)
             item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
             cover = title.cover or self.cached_thumb(title)
             cached = cached_poster(cover, title.name, self.TILE) if cover else None
-            item.setIcon(cached or placeholder_icon(title.name, self.TILE))
+            self.set_icon(item, cached or placeholder_icon(title.name, self.TILE))
             if cover is not None and cached is None:
                 self.cover_queue.append((item, cover, title.name))
             if cover is None and title.kind != "audio":
@@ -349,13 +523,44 @@ class LibraryPage(Page):
         self.next_thumb()
         self.find_covers()
 
+    KINDS = {"series": "сериал", "film": "фильм", "audio": "звук"}
+
+    def describe(self, item):
+        """Tile caption with the watched state: «сериал, 10 файлов · ✓ 4 из 10»."""
+        title = item.data(Qt.ItemDataRole.UserRole)
+        meta = self.KINDS[title.kind] + (f", {len(title.files)} файлов" if len(title.files) > 1 else "")
+        seen = self.ctx.watched.count(title.files)
+        if seen:
+            meta = self.KINDS[title.kind] + (" · ✓" if len(title.files) == 1 else f" · ✓ {seen} из {len(title.files)}")
+        item.setText(f"{title.name}\n{meta}")
+        base = item.data(BASE_ICON)
+        if base is not None:
+            item.setIcon(watched_icon(base, seen, len(title.files), self.TILE))
+        action = "смотреть дальше" if title.kind == "series" else "открыть"
+        item.setToolTip(f"{title.name}\n{meta}, {library.human_size(title.size)}\n"
+                        f"Двойной щелчок — {action}, правый — действия")
+
+    def set_icon(self, item, icon):
+        """Every poster goes through here, so the watched mark survives late-loading covers."""
+        item.setData(BASE_ICON, icon)
+        title = item.data(Qt.ItemDataRole.UserRole)
+        item.setIcon(watched_icon(icon, self.ctx.watched.count(title.files), len(title.files), self.TILE))
+
+    def watch(self, item):
+        self.ctx.play_next(item.data(Qt.ItemDataRole.UserRole).files)
+        self.describe(item)
+
+    def mark(self, item, paths, watched):
+        self.ctx.watched.set(paths, watched)
+        self.describe(item)
+
     def load_some_covers(self):
         for _ in range(6):
             if not self.cover_queue:
                 self.cover_timer.stop()
                 return
             item, path, name = self.cover_queue.pop(0)
-            item.setIcon(poster_icon(path, name, self.TILE))
+            self.set_icon(item, poster_icon(path, name, self.TILE))
 
     def apply_filter(self):
         """Filtering hides items instead of rebuilding the wall: instant even with hundreds of titles."""
@@ -404,7 +609,7 @@ class LibraryPage(Page):
             base = Path(key)
             if image.parent == base or image.with_suffix("") == base.with_suffix(""):
                 title = item.data(Qt.ItemDataRole.UserRole)
-                item.setIcon(poster_icon(image, title.name, self.TILE))
+                self.set_icon(item, poster_icon(image, title.name, self.TILE))
                 break
 
     def covers_done(self, _code):
@@ -447,7 +652,7 @@ class LibraryPage(Page):
         item = self.items.get(str(title.path))
         if path.is_file() and path.stat().st_size:
             if item is not None:
-                item.setIcon(poster_icon(path, title.name, self.TILE))
+                self.set_icon(item, poster_icon(path, title.name, self.TILE))
             self.next_thumb()
         elif seek != "3":
             self.next_thumb(retry=title)      # short video: take a frame near the start
@@ -460,7 +665,24 @@ class LibraryPage(Page):
             return
         title = item.data(Qt.ItemDataRole.UserRole)
         menu = QMenu(self)
-        menu.addAction("Открыть", lambda: self.ctx.open_path(title.files[0]))
+        watched = self.ctx.watched
+        following = watched.next_unwatched(title.files)
+        if len(title.files) > 1:
+            if following is not None:
+                menu.addAction(f"Смотреть дальше: {following.stem}", lambda: self.watch(item))
+            episodes = menu.addMenu("Серии (отметка — просмотрено)")
+            for path in title.files[:300]:
+                action = episodes.addAction(path.stem)
+                action.setCheckable(True)
+                action.setChecked(watched.is_watched(path))
+                action.toggled.connect(lambda on, p=path: self.mark(item, [p], on))
+        else:
+            menu.addAction("Открыть", lambda: self.watch(item))
+        if watched.count(title.files) < len(title.files):
+            menu.addAction("Отметить всё просмотренным", lambda: self.mark(item, title.files, True))
+        if watched.count(title.files):
+            menu.addAction("Снять отметки «просмотрено»", lambda: self.mark(item, title.files, False))
+        menu.addSeparator()
         menu.addAction("Показать в папке", lambda: self.ctx.reveal(title.files[0]))
         menu.addAction("Конвертировать…", lambda: self.ctx.convert_files(title.files))
         menu.addSeparator()
@@ -500,6 +722,50 @@ class LibraryPage(Page):
 
 
 _POSTERS = {}            # (path, mtime) -> QIcon; covers are decoded once per session
+_WATCHED = {}            # (base icon key, seen, total) -> QIcon with the watched mark
+BASE_ICON = Qt.ItemDataRole.UserRole + 1
+
+
+def watched_icon(icon, seen, total, size):
+    """Poster with the watched state: a progress line for a series, dimmed with a check when all seen."""
+    if not seen or not total:
+        return icon
+    key = (icon.cacheKey(), seen, total)
+    cached = _WATCHED.get(key)
+    if cached is not None:
+        return cached
+    width, height = size.width() * 2, size.height() * 2
+    canvas = QPixmap(width, height)
+    canvas.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.drawPixmap(0, 0, icon.pixmap(QSize(width, height)).scaled(
+        width, height, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
+    clip = QPainterPath()
+    clip.addRoundedRect(QRectF(0, 0, width, height), 12, 12)
+    painter.setClipPath(clip)
+    if seen >= total:
+        painter.fillRect(canvas.rect(), QColor(18, 16, 14, 120))
+        radius = 26
+        center_x, center_y = width - radius - 14, radius + 14
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(theme.SAGE))
+        painter.drawEllipse(center_x - radius, center_y - radius, radius * 2, radius * 2)
+        mark = QPainterPath()
+        mark.moveTo(center_x - 11, center_y + 1)
+        mark.lineTo(center_x - 3, center_y + 9)
+        mark.lineTo(center_x + 12, center_y - 8)
+        painter.setPen(QPen(QColor(theme.FILM), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                            Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(mark)
+    else:
+        bar = 10
+        painter.fillRect(QRectF(0, height - bar, width, bar), QColor(18, 16, 14, 200))
+        painter.fillRect(QRectF(0, height - bar, width * seen / total, bar), QColor(theme.TUNGSTEN))
+    painter.end()
+    result = _WATCHED[key] = QIcon(canvas)
+    return result
 _PLACEHOLDERS = {}
 
 
@@ -743,14 +1009,36 @@ class SettingsPage(Page):
         episodes.changed.connect(lambda value: self.put("episode_workers", value))
         block("Серии внутри сезона", "Сколько серий одного сериала качать параллельно.", episodes)
 
+        updates = QHBoxLayout()
+        self.update_button = button("Проверить обновления", self.on_update_button, "Primary")
+        updates.addWidget(self.update_button)
+        self.update_label = label(f"Установлена {VERSION}", "Hint")
+        updates.addWidget(self.update_label, 1)
+        auto = QCheckBox("Проверять при запуске")
+        auto.setChecked(bool(s.get("auto_update", True)))
+        auto.toggled.connect(lambda value: self.put("auto_update", value))
+        updates.addWidget(auto)
+        block("Обновления", "Новая версия скачивается и ставится сама, загрузки и настройки сохраняются.", updates)
+
         tools = QHBoxLayout()
         tools.addWidget(button("Установить Chromium", ctx.install_chromium))
-        tools.addWidget(button("Очистить историю ссылок", self.clear_history, "Quiet"))
         tools.addStretch(1)
-        block("Обслуживание", "Для сайтов Perfora использует Microsoft Edge из Windows. Chromium нужен, только если Edge нет.", tools)
+        block("Обслуживание", "Для сайтов Perfora открывает Google Chrome со своим профилем, без Chrome — Edge. "
+                                "Chromium нужен, только если нет ни того, ни другого.", tools)
         self.outer.addStretch(1)
-        self.outer.addWidget(label(f"Perfora {VERSION}. Ctrl+Enter — скачать, Ctrl+1…7 — разделы.",
+        self.outer.addWidget(label(f"Perfora {VERSION}. Ctrl+Enter — скачать, Ctrl+1…8 — разделы.",
                                    "Hint"))
+
+    def on_update_button(self):
+        if self.ctx.update_info is not None:
+            self.ctx.start_update()
+        else:
+            self.ctx.check_update()
+
+    def update_text(self, text, info):
+        self.update_label.setText(text)
+        self.update_button.setText(f"Обновить до {info['version']}" if info else "Проверить обновления")
+        self.update_button.setEnabled(not self.ctx.update_busy)
 
     def put(self, key, value):
         self.ctx.settings[key] = value
@@ -764,10 +1052,6 @@ class SettingsPage(Page):
         if folder:
             self.folder.setText(str(Path(folder)))
             self.save_folder()
-
-    def clear_history(self):
-        self.put("history", [])
-        self.ctx.status("История ссылок очищена")
 
 
 # ------------------------------------------------------------------------- log

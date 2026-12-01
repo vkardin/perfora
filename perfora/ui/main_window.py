@@ -5,19 +5,20 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QLabel, QMainWindow, QMenu, QMessageBox, QStackedWidget, QStatusBar,
                                QSystemTrayIcon, QHBoxLayout, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, VERSION, theme
 from ..core.jobs import Job, JobManager
+from ..core.history import History, Watched
 from ..core.settings import Settings
 from ..core.sources import Request, has_extractor, source_for
 from ..core.subscriptions import archive_path, new_subscription
 from ..workers import PACKAGE_DIR, ROOT_DIR, find_ffmpeg, worker_command
 from .downloads import DownloadsPage
-from .pages import ConverterPage, LibraryPage, LogPage, SearchPage, SettingsPage, SubscriptionsPage
+from .pages import ConverterPage, HistoryPage, LibraryPage, LogPage, SearchPage, SettingsPage, SubscriptionsPage
 from .widgets import NavButton
 
 
@@ -29,10 +30,17 @@ def asset(name):
 
 
 class MainWindow(QMainWindow):
+    updateFound = Signal(object, str)      # info or None, error text
+    updateProgress = Signal(int)
+    updateReady = Signal(object, str)      # installer path or None, error text
+
     def __init__(self):
         super().__init__()
         self.settings = Settings()
+        self.history = History()
+        self.watched = Watched(self.settings)
         self.jobs = JobManager(self.settings, self)
+        self.jobs.history = self.history
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(asset("perfora.ico")))
         self.resize(1000, 680)
@@ -73,9 +81,10 @@ class MainWindow(QMainWindow):
             ("search", "Поиск  Ctrl+2", SearchPage(self)),
             ("subscriptions", "Подписки  Ctrl+3", SubscriptionsPage(self)),
             ("library", "Библиотека  Ctrl+4", LibraryPage(self)),
-            ("convert", "Конвертер  Ctrl+5", ConverterPage(self)),
-            ("settings", "Настройки  Ctrl+6", SettingsPage(self)),
-            ("log", "Журнал  Ctrl+7", self.log_page),
+            ("history", "История  Ctrl+5", HistoryPage(self)),
+            ("convert", "Конвертер  Ctrl+6", ConverterPage(self)),
+            ("settings", "Настройки  Ctrl+7", SettingsPage(self)),
+            ("log", "Журнал  Ctrl+8", self.log_page),
         ]
         self.pages = {}
         self.nav = []
@@ -99,7 +108,16 @@ class MainWindow(QMainWindow):
         self.folder_label.setToolTip("Открыть папку загрузок")
         self.folder_label.linkActivated.connect(lambda _link: self.open_path(self.settings["folder"]))
         bar.addPermanentWidget(self.folder_label)
+        self.update_link = QLabel()
+        self.update_link.linkActivated.connect(lambda _link: self.start_update())
+        self.update_link.hide()
+        bar.addPermanentWidget(self.update_link)
         self.setStatusBar(bar)
+        self.update_info = None
+        self.update_busy = False
+        self.updateFound.connect(self.on_update_found)
+        self.updateProgress.connect(lambda value: self.update_state(f"Скачиваю обновление… {value}%"))
+        self.updateReady.connect(self.on_update_ready)
 
         self.tray = QSystemTrayIcon(QIcon(asset("perfora.ico")), self)
         self.tray.setToolTip(APP_NAME)
@@ -113,6 +131,7 @@ class MainWindow(QMainWindow):
         self.tray.setContextMenu(tray_menu)
         self.tray.show()
         self.jobs.jobFinished.connect(self.notify_finished)
+        self.jobs.jobFinished.connect(self.refresh_history)
         self.jobs.changed.connect(lambda _job: self.update_title())
         self._last_clip = ""
         geometry = self.settings.get("geometry")
@@ -138,6 +157,7 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.check_subscriptions)
         self.timer.start()
         QTimer.singleShot(8000, self.check_subscriptions)
+        QTimer.singleShot(15000, lambda: self.check_update(quiet=True))
         # Warm up yt-dlp's site list in the background so the first pasted link is recognised instantly.
         # Started a moment after the window appears, so it does not slow down the first paint.
         QTimer.singleShot(1500, lambda: threading.Thread(
@@ -197,6 +217,12 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(title)
         if self.tray.toolTip() != tip:
             self.tray.setToolTip(tip)
+
+    def refresh_history(self, _job=None):
+        page = self.stack.currentWidget()
+        if isinstance(page, HistoryPage):
+            page.render()
+        self.downloads.shown()
 
     def notify_finished(self, job):
         if job.state not in ("done", "error"):
@@ -260,6 +286,31 @@ class MainWindow(QMainWindow):
         if self.jobs.add(job):
             self.status(f"Качаю: {job.title}")
 
+    def play_next(self, files):
+        """Open the first unwatched file (or the first one, if all are watched) and mark it watched."""
+        files = [Path(f) for f in files]
+        if not files:
+            return
+        target = self.watched.next_unwatched(files) or files[0]
+        self.open_path(target)
+        if not self.watched.is_watched(target):
+            self.watched.set([target])
+            self.status(f"Отмечено просмотренным: {target.stem}. Снять — правый щелчок в «Библиотеке».")
+
+    def download_again(self, item):
+        """Repeat a download from the history: same link, season, voice and quality."""
+        from ..core.jobs import Job
+        data = item.get("job") or {}
+        command = data.get("command") or []
+        if command and Path(command[0]).exists():
+            job = Job.from_dict(data)
+            job.auto = False
+            if self.jobs.add(job):
+                self.status(f"Качаю снова: {job.title}")
+                self.go(self.pages["download"])
+            return
+        self.open_in_downloads(item["url"], item.get("title"))
+
     def convert_files(self, files):
         index = self.pages["convert"]
         page = self.stack.widget(index)
@@ -318,6 +369,95 @@ class MainWindow(QMainWindow):
         page = self.stack.currentWidget()
         if isinstance(page, SubscriptionsPage):
             page.shown()
+
+    # ------------------------------------------------------------- updates
+    def update_state(self, text):
+        """The update line in Settings and the status bar say the same thing."""
+        self.status(text)
+        page = self.stack.widget(self.pages["settings"])
+        if hasattr(page, "update_text"):
+            page.update_text(text, self.update_info)
+
+    def check_update(self, quiet=False):
+        from ..core import updater
+        if self.update_busy:
+            return
+        if quiet:
+            if not self.settings.get("auto_update", True):
+                return
+            if time.time() - self.settings.get("update_checked", 0) < 6 * 3600:
+                return
+        self.update_busy = True
+        self._quiet_check = quiet
+        if not quiet:
+            self.update_state("Проверяю обновления…")
+
+        def work():
+            try:
+                self.updateFound.emit(updater.latest(), "")
+            except Exception as error:  # noqa: BLE001 — no network, GitHub down: say so, nothing breaks
+                self.updateFound.emit(None, str(error))
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_update_found(self, info, error):
+        from ..core import updater
+        self.update_busy = False
+        self.settings["update_checked"] = time.time()
+        self.settings.save()
+        if info is None:
+            if not self._quiet_check:
+                self.update_state(f"Не удалось проверить обновления: {error}")
+            return
+        if not updater.is_newer(info["version"]):
+            self.update_info = None
+            if not self._quiet_check:
+                self.update_state(f"У тебя последняя версия, {VERSION}")
+            return
+        self.update_info = info
+        self.update_link.setText(f'<a href="update" style="color:{theme.TUNGSTEN}; text-decoration:none">'
+                                 f'Доступна {info["version"]} — обновить</a>')
+        self.update_link.show()
+        self.update_state(f"Доступна версия {info['version']}")
+        if self._quiet_check and self.tray.isVisible():
+            self.tray.showMessage("Perfora", f"Доступна версия {info['version']}. Обнови в «Настройках» "
+                                             "или по ссылке внизу окна.", QIcon(asset("perfora.ico")), 6000)
+
+    def start_update(self):
+        from ..core import updater
+        if self.update_busy or self.update_info is None:
+            return
+        if not updater.CAN_INSTALL:
+            self.update_state("Обновление ставится только в установленной программе, не из исходников.")
+            return
+        if self.jobs.running():
+            answer = QMessageBox.question(self, APP_NAME, "Идут загрузки. Поставить их на паузу и обновиться?\n"
+                                                          "После обновления их можно будет продолжить.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.update_busy = True
+        info = self.update_info
+
+        def work():
+            try:
+                self.updateReady.emit(updater.download(info, self.updateProgress.emit), "")
+            except Exception as error:  # noqa: BLE001
+                self.updateReady.emit(None, str(error))
+        threading.Thread(target=work, daemon=True).start()
+        self.update_state("Скачиваю обновление…")
+
+    def on_update_ready(self, setup, error):
+        from ..core import updater
+        self.update_busy = False
+        if setup is None:
+            self.update_state(f"Не удалось скачать обновление: {error}")
+            return
+        self.update_state("Ставлю обновление, Perfora сейчас перезапустится…")
+        self.jobs.shutdown()
+        self.settings["geometry"] = bytes(self.saveGeometry().toBase64()).decode()
+        self.settings.save()
+        updater.install(setup)
+        self.tray.hide()
+        QApplication.quit()
 
     # ------------------------------------------------------------- close
     def closeEvent(self, event):

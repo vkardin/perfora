@@ -1,0 +1,8 @@
+PySide6
+yt-dlp
+playwright
+HdRezkaApi
+beautifulsoup4
+imageio-ffmpeg
+requests
+pyinstaller

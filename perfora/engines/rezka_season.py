@@ -89,13 +89,62 @@ def quality_rank(name):
     return quality_height(name), "ultra" in str(name).lower()
 
 
+class Streams(dict):
+    """Quality -> links, plus the subtitles the site offered for the same episode."""
+    subtitles = ()
+
+
+def parse_subtitles(raw, codes):
+    """'[Русский]https://…/ru.vtt,[English]https://…/en.vtt' -> [(code, url)]."""
+    found = []
+    if not isinstance(raw, str):
+        return found
+    codes = codes if isinstance(codes, dict) else {}
+    for name, url in re.findall(r"\[([^\]]+)\](https?://[^,\s]+)", raw):
+        code = re.sub(r"[^\w-]", "", str(codes.get(name) or name)).lower()[:12] or "sub"
+        found.append((code, url))
+    return found
+
+
+def vtt_to_srt(text):
+    blocks = []
+    for block in re.split(r"\r?\n\r?\n", text.replace("\ufeff", "")):
+        lines = [line for line in block.strip().splitlines() if line.strip()]
+        timing = next((i for i, line in enumerate(lines) if "-->" in line), None)
+        if timing is None:
+            continue
+        start, end = (part.strip().split(" ")[0] for part in lines[timing].split("-->"))
+        fix = lambda stamp: (stamp if stamp.count(":") == 2 else "00:" + stamp).replace(".", ",")
+        blocks.append(f"{len(blocks) + 1}\n{fix(start)} --> {fix(end)}\n" + "\n".join(lines[timing + 1:]))
+    return "\n\n".join(blocks) + "\n"
+
+
+def save_subtitles(subtitles, destination, referer):
+    """Subtitles next to the video, named so players pick them up: «S01E01 [max].ru.srt»."""
+    if not subtitles:
+        return
+    import requests
+    for code, url in subtitles:
+        target = destination.with_name(f"{destination.stem}.{code}.srt")
+        if target.is_file():
+            continue
+        try:
+            response = requests.get(url, headers={"Referer": referer}, timeout=20)
+            response.raise_for_status()
+            text = response.content.decode("utf-8", errors="replace")
+            target.write_text(vtt_to_srt(text) if "-->" in text and "WEBVTT" in text[:20] else text,
+                              encoding="utf-8")
+        except Exception:  # noqa: BLE001 — subtitles are a bonus, never a reason to fail
+            continue
+
+
 def pick_qualities(videos, max_height):
     """Best first, nothing above max_height; if everything is above it, keep the smallest."""
     ordered = sorted(videos, key=quality_rank, reverse=True)
     if max_height:
         allowed = [name for name in ordered if quality_height(name) <= max_height]
         ordered = allowed or ordered[-1:]
-    return {name: videos[name] for name in ordered}
+    return Streams((name, videos[name]) for name in ordered)
 
 
 def ajax_videos(browser_requests, rezka, season, episode, voice_id, max_height):
@@ -128,7 +177,9 @@ def ajax_videos(browser_requests, rezka, season, episode, voice_id, max_height):
             videos.setdefault(name, []).extend(links)
     if not videos:
         raise RuntimeError("в ответе сайта нет ссылок на видео")
-    return pick_qualities(videos, max_height)
+    streams = pick_qualities(videos, max_height)
+    streams.subtitles = parse_subtitles(result.get("subtitle"), result.get("subtitle_lns"))
+    return streams
 
 
 def find_videos(browser_requests, rezka, season, episode, voice_id, voice_count, max_height, headless):
@@ -136,7 +187,8 @@ def find_videos(browser_requests, rezka, season, episode, voice_id, voice_count,
     label = f"S{season:02d}E{episode:02d}" if season is not None else "Фильм"
     try:
         videos = ajax_videos(browser_requests, rezka, season, episode, voice_id, max_height)
-        print(f"{label} — доступно: {', '.join(videos)}; беру {next(iter(videos))}.", flush=True)
+        extra = f", субтитры: {', '.join(code for code, _ in videos.subtitles)}" if videos.subtitles else ""
+        print(f"{label} — доступно: {', '.join(videos)}; беру {next(iter(videos))}{extra}.", flush=True)
         return videos
     except Exception as error:  # noqa: BLE001
         print(f"{label} — список качеств не получен ({error}), ловлю поток из плеера.", flush=True)
@@ -492,6 +544,7 @@ def _transfer_locked(ffmpeg, videos, destination, label, series_url, verify_qual
                                     print(f"{label} — сайт отдал {width}x{height} вместо {quality}, файл сохранён.",
                                           flush=True)
                         partial.replace(destination)
+                        save_subtitles(getattr(videos, "subtitles", ()), destination, series_url)
                         destination.with_suffix(destination.suffix + ".resume.json").unlink(missing_ok=True)
                         print(f"@@file {label} 100", flush=True)
                         return

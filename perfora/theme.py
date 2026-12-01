@@ -45,7 +45,7 @@ GLYPH = {
     "download": "", "search": "", "subscriptions": "", "library": "",
     "convert": "", "settings": "", "log": "", "pause": "", "play": "",
     "cancel": "", "folder": "", "delete": "", "add": "", "refresh": "",
-    "check": "", "picture": "", "paste": "", "film": "", "music": "",
+    "check": "", "picture": "", "paste": "", "film": "", "music": "", "history": "", "copy": "",
 }
 
 

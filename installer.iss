@@ -42,3 +42,5 @@ Name: "{autodesktop}\Perfora"; Filename: "{app}\Perfora.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Perfora.exe"; Description: "{cm:LaunchProgram,Perfora}"; Flags: nowait postinstall skipifsilent
+; An update from inside the app runs quietly: start Perfora again afterwards.
+Filename: "{app}\Perfora.exe"; Flags: nowait; Check: WizardSilent

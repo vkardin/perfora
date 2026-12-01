@@ -3,9 +3,9 @@ import re
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import theme
@@ -133,6 +133,10 @@ class DownloadsPage(QWidget):
         QShortcut(QKeySequence("Escape"), self.url, activated=self.url.clear)
         self.setAcceptDrops(True)
         self._last_link = ""
+        self.completer = QCompleter(QStringListModel([], self), self)
+        self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.url.setCompleter(self.completer)
         top.addWidget(self.url, 1)
         top.addWidget(icon_button("paste", "Вставить из буфера", self.paste))
         self.check_button = button("Проверить", self.run_check,
@@ -268,6 +272,23 @@ class DownloadsPage(QWidget):
                 self.voice.clear()
                 self.voice.setEditText("")
 
+    def shown(self):
+        urls = list(dict.fromkeys(item["url"] for item in self.ctx.history.items))[:300]
+        if urls != self.completer.model().stringList():
+            self.completer.model().setStringList(urls)
+
+    def already(self, items):
+        """«Уже качал: сезон 1, вчера в 21:40 — файлы удалены». Helps after deleting or forgetting."""
+        from .pages import day
+        parts = []
+        for item in items[:3]:
+            what = f"сезон {item['season']}" if item.get("season") and item.get("kind") == "series" else ""
+            when = day(item.get("done_at") or item.get("updated"))
+            state = {"done": "", "error": "с ошибкой", "cancelled": "отменено", "paused": "на паузе"}.get(
+                item.get("state"), "")
+            parts.append(", ".join(part for part in (what, when, state) if part))
+        return "Уже качал: " + "; ".join(parts) + ". Скачанное пропустится, недостающее докачается."
+
     def say(self, text, error=False):
         """Inline message under the link field instead of a modal dialog."""
         color = theme.SAFELIGHT if error else theme.SCREEN_FAINT
@@ -337,7 +358,11 @@ class DownloadsPage(QWidget):
             "browser": "Откроется плеер сайта и поймается видеопоток. Нужна другая серия или озвучка — "
                        "выбери в настройках браузер «Окно» и включи её в плеере сам.",
         }
-        self.say(hints[self.source.name if self.source else None])
+        hint = hints[self.source.name if self.source else None]
+        seen = self.ctx.history.for_url(text) if self.source else []
+        if seen:
+            hint = (self.already(seen) + "\n" + hint).strip()
+        self.say(hint)
         self.options_row.setVisible(self.source is not None)
         self.start[1].setToolTip("Номер серии" if self.source and self.source.name == "rezka"
                                  else "Номер видео в плейлисте")

@@ -30,7 +30,8 @@ def save_poster(rezka, folder):
         if url:
             from urllib.request import Request, urlopen
             with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=20) as response:
-                target.write_bytes(response.read())
+                from perfora.engines.foldericon import write_file
+                write_file(target, response.read())
             from perfora.engines.foldericon import set_folder_poster
             set_folder_poster(folder, target)
     except Exception:  # noqa: BLE001 — a missing cover is never a reason to fail
@@ -142,10 +143,94 @@ def save_subtitles(subtitles, destination, referer):
             continue
 
 
-def has_subtitles(destination):
-    """Any «<name>.<lang>.srt» already lying next to the video."""
+# Subtitles go inside the video by default; --keep-srt leaves them as files next to it.
+EMBED_SUBTITLES = {"on": True}
+ISO_639_2 = {"ru": "rus", "uk": "ukr", "en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita",
+             "pl": "pol", "pt": "por", "ja": "jpn", "ko": "kor", "zh": "chi", "tr": "tur", "be": "bel",
+             "kk": "kaz", "he": "heb", "ar": "ara", "cs": "ces", "nl": "nld", "sv": "swe", "fi": "fin"}
+LANGUAGE_TITLES = {"ru": "Русский", "uk": "Українська", "en": "English", "de": "Deutsch", "fr": "Français",
+                   "es": "Español", "it": "Italiano", "pl": "Polski", "pt": "Português", "ja": "日本語",
+                   "ko": "한국어", "zh": "中文", "tr": "Türkçe"}
+
+
+def find_ffmpeg():
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    from imageio_ffmpeg import get_ffmpeg_exe
+    return get_ffmpeg_exe()
+
+
+def subtitle_files(destination):
     import glob
-    return any(destination.parent.glob(glob.escape(destination.stem) + ".*.srt"))
+    return sorted(destination.parent.glob(glob.escape(destination.stem) + ".*.srt"))
+
+
+def embedded_subtitle_count(ffmpeg, video):
+    probe = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(video)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return len(re.findall(r"(?m)^\s*Stream #\d+:\d+.*?: Subtitle:", probe.stderr.decode("utf-8", "replace")))
+
+
+def has_subtitles(destination):
+    """Subtitles already there: as .srt files next to the video, or inside it."""
+    if subtitle_files(destination):
+        return True
+    try:
+        return embedded_subtitle_count(find_ffmpeg(), destination) > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def embed_subtitles(destination, label):
+    """Put the .srt files next to the video inside it as subtitle tracks, then remove them.
+
+    Nothing is re-encoded, so it takes seconds. If it fails (the file is open in a player),
+    the .srt files simply stay where they are.
+    """
+    if not EMBED_SUBTITLES["on"]:
+        return
+    order = ["ru", "uk", "en"]
+    code_of = lambda item: item.name[len(destination.stem) + 1:-4].lower()          # "ru", "ru-2", "uk"
+    files = sorted(subtitle_files(destination), key=lambda item: (
+        order.index(code_of(item).partition("-")[0]) if code_of(item).partition("-")[0] in order else len(order),
+        code_of(item)))
+    if not files:
+        return
+    temporary = destination.with_name(destination.stem + ".subs.part")
+    try:
+        ffmpeg = find_ffmpeg()
+        offset = embedded_subtitle_count(ffmpeg, destination)
+        command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(destination)]
+        for item in files:
+            command += ["-sub_charenc", "UTF-8", "-i", str(item)]
+        command += ["-map", "0"]
+        for index in range(len(files)):
+            command += ["-map", str(index + 1)]
+        command += ["-c", "copy", "-c:s", "mov_text"]
+        for index, item in enumerate(files):
+            base, _, number = code_of(item).partition("-")
+            title = LANGUAGE_TITLES.get(base, base) + (f" {number}" if number else "")
+            stream = f"s:{offset + index}"           # the n-th subtitle track, not the n-th track overall
+            # The first track (Russian when there is one) is on by default, the rest are a click away.
+            default = "default" if offset == 0 and index == 0 else "0"
+            command += [f"-metadata:s:{stream}", f"language={ISO_639_2.get(base, 'und')}",
+                        f"-metadata:s:{stream}", f"title={title}",
+                        f"-metadata:s:{stream}", f"handler_name={title}",
+                        f"-disposition:{stream}", default]
+        command += ["-movflags", "+faststart", "-f", "mp4", str(temporary)]
+        result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode or not temporary.is_file() or not temporary.stat().st_size:
+            raise RuntimeError(result.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or "ffmpeg")
+        temporary.replace(destination)
+        for item in files:
+            item.unlink(missing_ok=True)
+        print(f"{label} — субтитры встроены в видео ({len(files)}).", flush=True)
+    except Exception as error:  # noqa: BLE001 — keep the .srt files, the video is untouched
+        temporary.unlink(missing_ok=True)
+        print(f"{label} — не удалось встроить субтитры, оставил файлами рядом ({error}).", flush=True)
 
 
 def stream_subtitles(stream):
@@ -173,12 +258,12 @@ def lookup_subtitles(browser_requests, rezka, season, episode, voice_id):
 
 def ensure_subtitles(browser_requests, rezka, season, episode, voice_id, destination, referer, label):
     """For a file that is already there: fetch the subtitles it is missing."""
-    if has_subtitles(destination):
-        return
-    subtitles = lookup_subtitles(browser_requests, rezka, season, episode, voice_id)
-    if subtitles:
-        save_subtitles(subtitles, destination, referer)
-        print(f"{label} — докачаны субтитры: {', '.join(code for code, _ in subtitles)}.", flush=True)
+    if not has_subtitles(destination):
+        subtitles = lookup_subtitles(browser_requests, rezka, season, episode, voice_id)
+        if subtitles:
+            save_subtitles(subtitles, destination, referer)
+            print(f"{label} — докачаны субтитры: {', '.join(code for code, _ in subtitles)}.", flush=True)
+    embed_subtitles(destination, label)
 
 
 def api_videos(rezka, season, episode, voice_id):
@@ -608,6 +693,7 @@ def _transfer_locked(ffmpeg, videos, destination, label, series_url, verify_qual
                                           flush=True)
                         partial.replace(destination)
                         save_subtitles(getattr(videos, "subtitles", ()), destination, series_url)
+                        embed_subtitles(destination, label)
                         destination.with_suffix(destination.suffix + ".resume.json").unlink(missing_ok=True)
                         print(f"@@file {label} 100", flush=True)
                         return
@@ -632,7 +718,9 @@ def main():
     parser.add_argument("--minimized", action="store_true", help="Открыть Chromium свёрнутым")
     parser.add_argument("--headless", action="store_true", help="Запустить Chromium без окна")
     parser.add_argument("--browser", action="store_true", help="Открыть Chromium для ручной проверки сайта")
+    parser.add_argument("--keep-srt", action="store_true", help="Субтитры файлами рядом, а не внутри видео")
     args = parser.parse_args()
+    EMBED_SUBTITLES["on"] = not args.keep_srt
     if args.start_episode < 1:
         parser.error("Номер начальной серии должен быть положительным.")
     if args.quality is not None and (args.quality <= 0 or not args.browser):

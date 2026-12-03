@@ -1009,6 +1009,12 @@ class SettingsPage(Page):
         episodes.changed.connect(lambda value: self.put("episode_workers", value))
         block("Серии внутри сезона", "Сколько серий одного сериала качать параллельно.", episodes)
 
+        subtitles = QCheckBox("Встраивать субтитры в видео")
+        subtitles.setChecked(bool(s.get("embed_subtitles", True)))
+        subtitles.toggled.connect(lambda value: self.put("embed_subtitles", value))
+        block("Субтитры", "Дорожки внутри файла, в папке остаётся только видео. Выключи, чтобы хранить их "
+                          "рядом отдельными .srt.", subtitles)
+
         updates = QHBoxLayout()
         self.update_button = button("Проверить обновления", self.on_update_button, "Primary")
         updates.addWidget(self.update_button)
@@ -1021,10 +1027,13 @@ class SettingsPage(Page):
         block("Обновления", "Новая версия скачивается и ставится сама, загрузки и настройки сохраняются.", updates)
 
         tools = QHBoxLayout()
+        tools.addWidget(button("Упаковать скачанное", ctx.tidy_downloads))
         tools.addWidget(button("Установить Chromium", ctx.install_chromium))
         tools.addStretch(1)
-        block("Обслуживание", "Для сайтов Perfora открывает Google Chrome со своим профилем, без Chrome — Edge. "
-                                "Chromium нужен, только если нет ни того, ни другого.", tools)
+        block("Обслуживание", "«Упаковать скачанное» встроит лежащие рядом .srt в видео и спрячет иконки и "
+                                "постеры во всей папке загрузок. Для сайтов Perfora открывает Google Chrome со "
+                                "своим профилем, без Chrome — Edge. Chromium нужен, только если нет ни того, "
+                                "ни другого.", tools)
         self.outer.addStretch(1)
         self.outer.addWidget(label(f"Perfora {VERSION}. Ctrl+Enter — скачать, Ctrl+1…8 — разделы.",
                                    "Hint"))

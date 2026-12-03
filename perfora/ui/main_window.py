@@ -275,7 +275,8 @@ class MainWindow(QMainWindow):
     def quick_download(self, url, audio_only):
         source = source_for(url)
         request = Request(url=url, folder=self.settings["folder"], audio_only=audio_only,
-                          quality=self.settings.get("quality", "1080"))
+                          quality=self.settings.get("quality", "1080"),
+                          embed_subtitles=bool(self.settings.get("embed_subtitles", True)))
         if self.ffmpeg:
             request.extra["ffmpeg"] = self.ffmpeg
         try:
@@ -323,6 +324,15 @@ class MainWindow(QMainWindow):
         if self.jobs.add(job):
             self.go(self.pages["log"])
 
+    def tidy_downloads(self):
+        folder = self.settings["folder"]
+        if not Path(folder).is_dir():
+            self.status(f"Папка загрузок не найдена: {folder}")
+            return
+        job = Job("Упаковка скачанного", worker_command("tidy") + [folder], "Perfora")
+        if self.jobs.add(job):
+            self.go(self.pages["log"])
+
     # ------------------------------------------------------------- subscriptions
     def subscribe(self, source, request, title):
         item = new_subscription(title, request.url, source.name, request)
@@ -339,7 +349,8 @@ class MainWindow(QMainWindow):
                           season=int(item.get("season", 1)), voice=item.get("voice", ""),
                           quality=item.get("quality", "1080"), audio_only=item.get("audio_only", False),
                           browser=self.settings.get("browser", "background"),
-                          episode_workers=int(self.settings.get("episode_workers", 1)))
+                          episode_workers=int(self.settings.get("episode_workers", 1)),
+                          embed_subtitles=bool(self.settings.get("embed_subtitles", True)))
         if source.name == "ytdlp":
             request.extra["archive"] = archive_path(item)
         if self.ffmpeg:

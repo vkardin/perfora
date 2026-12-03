@@ -294,7 +294,8 @@ def main():
             if not target.exists():
                 with urlopen(Request(poster, headers={"User-Agent": "Mozilla/5.0", "Referer": args.url}),
                              timeout=20) as response:
-                    target.write_bytes(response.read())
+                    from perfora.engines.foldericon import write_file
+                    write_file(target, response.read())
             from perfora.engines.foldericon import set_folder_poster
             set_folder_poster(folder, target)
         except Exception:  # noqa: BLE001

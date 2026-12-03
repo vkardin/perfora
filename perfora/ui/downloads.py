@@ -379,7 +379,8 @@ class DownloadsPage(QWidget):
                           start=self.start[1].value(), voice=self.voice.currentText(),
                           quality=self.quality.currentText(), audio_only=self.audio.isChecked(),
                           browser=settings.get("browser", "background"),
-                          episode_workers=int(settings.get("episode_workers", 1)))
+                          episode_workers=int(settings.get("episode_workers", 1)),
+                          embed_subtitles=bool(settings.get("embed_subtitles", True)))
         if self.ctx.ffmpeg:
             request.extra["ffmpeg"] = self.ctx.ffmpeg
         return source, request

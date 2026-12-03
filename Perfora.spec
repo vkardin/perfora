@@ -10,7 +10,7 @@ VERSION = re.search(r'VERSION = "([^"]+)"', open("perfora/__init__.py", encoding
 
 datas = [("perfora/assets", "perfora/assets")]
 binaries = []
-hiddenimports = ["perfora.engines.rezka_season", "perfora.engines.search", "perfora.engines.sniff", "perfora.engines.foldericon", "perfora.engines.covers", "perfora.engines.browser"]
+hiddenimports = ["perfora.engines.rezka_season", "perfora.engines.search", "perfora.engines.sniff", "perfora.engines.foldericon", "perfora.engines.covers", "perfora.engines.browser", "perfora.engines.tidy"]
 
 for package in ("playwright", "HdRezkaApi", "imageio_ffmpeg", "bs4", "yt_dlp"):
     if importlib.util.find_spec(package) is None:

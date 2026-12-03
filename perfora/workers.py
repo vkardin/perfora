@@ -23,6 +23,7 @@ MODULES = {
     "search": "perfora.engines.search",
     "sniff": "perfora.engines.sniff",
     "covers": "perfora.engines.covers",
+    "tidy": "perfora.engines.tidy",
 }
 
 

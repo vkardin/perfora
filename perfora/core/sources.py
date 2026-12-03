@@ -22,6 +22,7 @@ class Request:
     audio_only: bool = False
     browser: str = "background"
     episode_workers: int = 1
+    embed_subtitles: bool = True
     extra: dict = field(default_factory=dict)
 
 
@@ -96,9 +97,10 @@ class RezkaSource(Source):
         voice = request.voice.split(" — ", 1)[0].strip()
         if not voice.isdecimal():
             raise ValueError("Выбери озвучку: нажми «Проверить» и выбери её из списка.")
-        return self._base(request) + ["--voice", voice, "--quality", str(request.quality),
-                                      "--start-episode", str(request.start),
-                                      "--episode-workers", str(request.episode_workers)]
+        return (self._base(request) + ["--voice", voice, "--quality", str(request.quality),
+                                       "--start-episode", str(request.start),
+                                       "--episode-workers", str(request.episode_workers)]
+                + ([] if request.embed_subtitles else ["--keep-srt"]))
 
 
 _EXTRACTOR_CACHE = {}

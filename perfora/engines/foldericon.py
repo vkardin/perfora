@@ -33,6 +33,37 @@ def _attrib(*args):
         pass
 
 
+HIDDEN, SYSTEM, NORMAL = 0x2, 0x4, 0x80
+
+
+def _set_attributes(path, flags):
+    try:
+        import ctypes
+        if ctypes.windll.kernel32.SetFileAttributesW(str(path), flags):
+            return
+    except (AttributeError, OSError):
+        pass
+    _attrib(*(("+h", "+s") if flags & SYSTEM else ("-h", "-s", "-r")), str(path))
+
+
+def conceal(path):
+    """Hidden + system: Explorer keeps it out of sight even with «show hidden files» on,
+    the same way it treats desktop.ini."""
+    if sys.platform == "win32" and Path(path).exists():
+        _set_attributes(path, HIDDEN | SYSTEM)
+
+
+def reveal(path):
+    """Plain file again: Windows refuses to overwrite a hidden/system file in place."""
+    if sys.platform == "win32" and Path(path).exists():
+        _set_attributes(path, NORMAL)
+
+
+def write_file(path, data):
+    reveal(path)
+    Path(path).write_bytes(data)
+
+
 def set_folder_poster(folder, poster):
     """folder/poster.jpg -> folder/folder.ico + desktop.ini. Never raises."""
     if sys.platform != "win32":
@@ -56,7 +87,9 @@ def set_folder_poster(folder, poster):
             if not match:
                 return False                    # someone else's icon — leave it alone
             if match[1] == icon.name and icon.is_file():
-                return False                    # ours and up to date
+                conceal(icon)                   # ours and up to date; folders made by older
+                conceal(poster)                 # versions only had them hidden, not system
+                return False
             old_icon = folder / match[1]
             _attrib("-h", "-s", "-r", str(ini))
         ffmpeg = _ffmpeg()
@@ -76,11 +109,11 @@ def set_folder_poster(folder, poster):
         ini.write_text(f"[.ShellClassInfo]\r\nIconResource={icon.name},0\r\n"
                        "[ViewState]\r\nMode=\r\nVid=\r\nFolderType=Videos\r\n", encoding="utf-8")
         _attrib("+h", "+s", str(ini))
-        _attrib("+h", str(icon))
+        conceal(icon)
         if old_icon is not None and old_icon != icon:
-            _attrib("-h", str(old_icon))
+            reveal(old_icon)
             old_icon.unlink(missing_ok=True)
-        _attrib("+h", str(poster))
+        conceal(poster)
         _attrib("+r", str(folder))          # read-only flag makes Explorer read desktop.ini
         try:
             import ctypes

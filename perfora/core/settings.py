@@ -13,6 +13,7 @@ DEFAULTS = {
     "check_hours": 6,
     "unfinished": [],
     "convert_preset": "phone",
+    "embed_subtitles": True,
 }
 
 

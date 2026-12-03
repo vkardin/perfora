@@ -223,7 +223,8 @@ def main():
                 print(f"{path.name}: не удалось перенести в папку ({error})", flush=True)
         target = path / "poster.jpg" if item.get("folder") else path.with_suffix(".jpg")
         try:
-            target.write_bytes(image)
+            from perfora.engines.foldericon import write_file
+            write_file(target, image)
         except OSError as error:
             print(f"{title}: не удалось сохранить обложку ({error})", flush=True)
             continue

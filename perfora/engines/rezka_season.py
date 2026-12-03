@@ -94,6 +94,10 @@ class Streams(dict):
     subtitles = ()
 
 
+# Rezka labels Ukrainian "ua"; players expect the ISO code "uk".
+LANGUAGE_CODES = {"ua": "uk"}
+
+
 def parse_subtitles(raw, codes):
     """'[Русский]https://…/ru.vtt,[English]https://…/en.vtt' -> [(code, url)]."""
     found = []
@@ -102,7 +106,7 @@ def parse_subtitles(raw, codes):
     codes = codes if isinstance(codes, dict) else {}
     for name, url in re.findall(r"\[([^\]]+)\](https?://[^,\s]+)", raw):
         code = re.sub(r"[^\w-]", "", str(codes.get(name) or name)).lower()[:12] or "sub"
-        found.append((code, url))
+        found.append((LANGUAGE_CODES.get(code, code), url))
     return found
 
 
@@ -138,6 +142,54 @@ def save_subtitles(subtitles, destination, referer):
             continue
 
 
+def has_subtitles(destination):
+    """Any «<name>.<lang>.srt» already lying next to the video."""
+    import glob
+    return any(destination.parent.glob(glob.escape(destination.stem) + ".*.srt"))
+
+
+def stream_subtitles(stream):
+    """[(code, url)] from an HdRezkaApi stream."""
+    found = getattr(getattr(stream, "subtitles", None), "subtitles", None) or {}
+    return [(LANGUAGE_CODES.get(str(code).lower(), str(code).lower()), info.get("link"))
+            for code, info in found.items() if isinstance(info, dict) and info.get("link")]
+
+
+def lookup_subtitles(browser_requests, rezka, season, episode, voice_id):
+    """Ask the site only for the subtitle list; never raises, empty when there are none."""
+    if browser_requests is not None:
+        try:
+            result = ajax_stream(browser_requests, rezka, season, episode, voice_id)
+            return parse_subtitles(result.get("subtitle"), result.get("subtitle_lns"))
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        stream = (rezka.getStream(season, episode, translation=voice_id) if season is not None
+                  else rezka.getStream(translation=voice_id))
+        return stream_subtitles(stream)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def ensure_subtitles(browser_requests, rezka, season, episode, voice_id, destination, referer, label):
+    """For a file that is already there: fetch the subtitles it is missing."""
+    if has_subtitles(destination):
+        return
+    subtitles = lookup_subtitles(browser_requests, rezka, season, episode, voice_id)
+    if subtitles:
+        save_subtitles(subtitles, destination, referer)
+        print(f"{label} — докачаны субтитры: {', '.join(code for code, _ in subtitles)}.", flush=True)
+
+
+def api_videos(rezka, season, episode, voice_id):
+    """Links through HdRezkaApi (no browser), with the subtitles of the same answer."""
+    stream = (rezka.getStream(season, episode, translation=voice_id) if season is not None
+              else rezka.getStream(translation=voice_id))
+    videos = Streams(stream.videos or {})
+    videos.subtitles = stream_subtitles(stream)
+    return videos
+
+
 def pick_qualities(videos, max_height):
     """Best first, nothing above max_height; if everything is above it, keep the smallest."""
     ordered = sorted(videos, key=quality_rank, reverse=True)
@@ -154,16 +206,7 @@ def ajax_videos(browser_requests, rezka, season, episode, voice_id, max_height):
     """
     from HdRezkaApi import HdRezkaApi
 
-    page = rezka.page.text
-    favs = rezka.soup.find(id="ctrl_favs")
-    data = {"id": rezka.id, "translator_id": voice_id, "favs": favs.get("value", "") if favs else ""}
-    if season is None:
-        flags = re.search(r"initCDNMoviesEvents\(\s*\d+\s*,\s*\d+\s*,\s*(\d)\s*,\s*(\d)\s*,\s*(\d)", page)
-        camrip, ads, director = flags.groups() if flags else ("0", "0", "0")
-        data.update(is_camrip=camrip, is_ads=ads, is_director=director, action="get_movie")
-    else:
-        data.update(season=season, episode=episode, action="get_stream")
-    result = browser_requests.post(f"{rezka.origin}/ajax/get_cdn_series/?t={int(time.time() * 1000)}", data).json()
+    result = ajax_stream(browser_requests, rezka, season, episode, voice_id)
     if not result.get("success") or not result.get("url"):
         raise RuntimeError(result.get("message") or "сайт не отдал ссылки на видео")
     videos = {}
@@ -182,6 +225,21 @@ def ajax_videos(browser_requests, rezka, season, episode, voice_id, max_height):
     return streams
 
 
+def ajax_stream(browser_requests, rezka, season, episode, voice_id):
+    """The raw answer of the site's own player request: links, subtitles."""
+    page = rezka.page.text
+    favs = rezka.soup.find(id="ctrl_favs")
+    data = {"id": rezka.id, "translator_id": voice_id, "favs": favs.get("value", "") if favs else ""}
+    if season is None:
+        flags = re.search(r"initCDNMoviesEvents\(\s*\d+\s*,\s*\d+\s*,\s*(\d)\s*,\s*(\d)\s*,\s*(\d)", page)
+        camrip, ads, director = flags.groups() if flags else ("0", "0", "0")
+        data.update(is_camrip=camrip, is_ads=ads, is_director=director, action="get_movie")
+    else:
+        data.update(season=season, episode=episode, action="get_stream")
+    result = browser_requests.post(f"{rezka.origin}/ajax/get_cdn_series/?t={int(time.time() * 1000)}", data).json()
+    return result if isinstance(result, dict) else {}
+
+
 def find_videos(browser_requests, rezka, season, episode, voice_id, voice_count, max_height, headless):
     """Full quality list from the site first; catching the player's stream is only a fallback."""
     label = f"S{season:02d}E{episode:02d}" if season is not None else "Фильм"
@@ -192,7 +250,12 @@ def find_videos(browser_requests, rezka, season, episode, voice_id, voice_count,
         return videos
     except Exception as error:  # noqa: BLE001
         print(f"{label} — список качеств не получен ({error}), ловлю поток из плеера.", flush=True)
-    return browser_video(browser_requests.tab, season, episode, voice_id, voice_count, max_height, headless)
+    found = browser_video(browser_requests.tab, season, episode, voice_id, voice_count, max_height, headless)
+    if not found:
+        return found
+    videos = Streams(found)
+    videos.subtitles = lookup_subtitles(browser_requests, rezka, season, episode, voice_id)
+    return videos
 
 
 def stream_candidates(segment_url, segment_suffix, max_height):
@@ -654,6 +717,7 @@ def download_movie(args, rezka, browser_requests):
     print(f"Папка: {folder.resolve()}", flush=True)
     if destination.is_file() and destination.stat().st_size:
         print("Фильм уже скачан.", flush=True)
+        ensure_subtitles(browser_requests, rezka, None, None, voice_id, destination, rezka.url, "Фильм")
         print("@@progress 1 1", flush=True)
         return 0
     ffmpeg = shutil.which("ffmpeg")
@@ -664,7 +728,7 @@ def download_movie(args, rezka, browser_requests):
     try:
         videos = (find_videos(browser_requests, rezka, None, None, voice_id, len(voices),
                               args.quality, args.headless) if browser_requests else
-                  rezka.getStream(translation=voice_id).videos)
+                  api_videos(rezka, None, None, voice_id))
         if not videos:
             raise RuntimeError("Плеер не вернул ссылку на фильм.")
         transfer_episode(ffmpeg, videos, destination, "Фильм", rezka.url,
@@ -833,15 +897,17 @@ def download(args, browser_requests=None):
             suffix = " [max]" if browser_requests is not None else ""
             destination = folder / f"{label}{suffix}.mp4"
             existing = (destination, previous_folder / destination.name)
-            if any(path.is_file() and path.stat().st_size for path in existing):
+            present = next((path for path in existing if path.is_file() and path.stat().st_size), None)
+            if present is not None:
                 print(f"{label} уже скачана", flush=True)
+                ensure_subtitles(browser_requests, rezka, args.season, episode, voice_id, present, series_url, label)
                 completed += 1
                 progress()
                 continue
             try:
                 print(f"Получаю ссылку на {label}", flush=True)
                 if browser_requests is None:
-                    videos = rezka.getStream(args.season, episode, translation=voice_id).videos
+                    videos = api_videos(rezka, args.season, episode, voice_id)
                 else:
                     videos = find_videos(
                         browser_requests, rezka, args.season, episode, voice_id, len(voices),

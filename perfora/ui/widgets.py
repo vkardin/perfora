@@ -149,25 +149,58 @@ EMPTY_FRAMES = [(0.0, "empty")] * 24
 
 
 class NavButton(QPushButton):
-    """Icon-only rail button; the name shows as a tooltip."""
+    """Sidebar item: icon and name side by side, the shortcut in the tooltip."""
 
     def __init__(self, glyph, text):
-        super().__init__(GLYPH[glyph])
+        super().__init__()
+        name, _, shortcut = text.partition("  ")
         self.setObjectName("Nav")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(text)
-        self.setAccessibleName(text)
-        self.setFixedSize(44, 44)
-        self.badge = label("", "NavBadge", parent=self)
-        self.badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setToolTip(f"{name} ({shortcut})" if shortcut else name)
+        self.setAccessibleName(name)
+        self.setFixedHeight(38)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 0, 10, 0)
+        row.setSpacing(12)
+        self.glyph = label(GLYPH[glyph], "NavGlyph")
+        self.glyph.setFixedWidth(18)
+        self.glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.text = label(name, "NavText")
+        self.badge = label("", "NavBadge")
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.badge.move(26, 2)
         self.badge.hide()
+        for widget in (self.glyph, self.text, self.badge):
+            widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(self.glyph)
+        row.addWidget(self.text, 1)
+        row.addWidget(self.badge)
+        self.toggled.connect(self._restyle)
+        self._restyle(False)
+
+    def _restyle(self, active):
+        for widget in (self.glyph, self.text):
+            widget.setProperty("active", bool(active))
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+
+    def enterEvent(self, event):
+        for widget in (self.glyph, self.text):
+            widget.setProperty("hover", True)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        for widget in (self.glyph, self.text):
+            widget.setProperty("hover", False)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+        super().leaveEvent(event)
 
     def set_badge(self, value):
         self.badge.setText(str(value))
-        self.badge.adjustSize()
         self.badge.setVisible(bool(value))
 
 
@@ -207,12 +240,12 @@ class EmptyDownloads(QWidget):
         glyph = label(GLYPH["film"], "EmptyGlyph")
         layout.addWidget(glyph)
         layout.addWidget(label("Вставь ссылку — остальное Perfora сделает сама", "Section"))
-        layout.addWidget(label("Фильмы, сериалы целыми сезонами, видео и плейлисты. Можно качать несколько "
-                               "сразу, а скопированная ссылка подставится сама, когда вернёшься в окно.",
-                               "Empty", wrap=True))
+        layout.addWidget(label("Фильмы и сериалы с любого онлайн-кинотеатра: сезон, серии и озвучка на выбор, "
+                               "без рекламы. А ещё видео и плейлисты. Можно качать несколько сразу, скопированная "
+                               "ссылка подставится сама, когда вернёшься в окно.", "Empty", wrap=True))
         chips = QHBoxLayout()
         chips.setSpacing(6)
-        for name in ("Rezka", "YouTube", "VK Видео", "Rutube", "Twitch", "SoundCloud", "онлайн-кинотеатры"):
+        for name in ("Rezka", "онлайн-кинотеатры", "YouTube", "VK Видео", "Rutube", "Twitch", "SoundCloud"):
             chips.addWidget(label(name, "Chip"))
         chips.addStretch(1)
         layout.addLayout(chips)

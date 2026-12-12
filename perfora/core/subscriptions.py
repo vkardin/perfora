@@ -1,6 +1,7 @@
 """Following shows and channels: re-run the download, only new episodes/videos arrive.
 
 Rezka: the season download skips episodes that are already on disk.
+Player sites: the same, and later seasons are picked up as soon as the player lists them.
 yt-dlp: each subscription keeps a download archive of seen videos.
 """
 import time

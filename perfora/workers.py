@@ -22,6 +22,7 @@ MODULES = {
     "playwright": "playwright",
     "search": "perfora.engines.search",
     "sniff": "perfora.engines.sniff",
+    "player": "perfora.engines.player",
     "covers": "perfora.engines.covers",
     "tidy": "perfora.engines.tidy",
 }

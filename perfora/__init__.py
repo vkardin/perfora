@@ -1,2 +1,2 @@
-VERSION = "4.4.1"
+VERSION = "5.0.0"
 APP_NAME = "Perfora"

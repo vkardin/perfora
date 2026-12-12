@@ -1,8 +1,7 @@
 """Universal engine for sites without a yt-dlp extractor (online cinemas with embedded players).
 
-First it reads the page and its player frames as plain HTML: Playerjs players (HDVB, Ashdi and
-others) keep the stream link right there, so no browser starts and no ads play (engines/embeds.py).
-Otherwise it opens the page in Chromium, starts the player, catches the video stream the player
+The last resort of engines/player.py, which reads players' playlists first.
+It opens the page in Chromium, starts the player, catches the video stream the player
 requests (HLS .m3u8 / DASH .mpd / .mp4) inside any frame and downloads it with yt-dlp,
 sending the same Referer/Origin/User-Agent/cookies the player used.
 
@@ -254,8 +253,10 @@ def download(stream, cookies, title, folder, quality, part="Фильм"):
             say(f"@@file {part} 100")
 
     height = str(quality or "").strip()
+    from perfora.engines.player import parts_folder, tidy_parts
     options = {
-        "outtmpl": str(Path(folder) / f"{title}.%(ext)s"),
+        "outtmpl": f"{title}.%(ext)s",
+        "paths": {"home": str(folder), "temp": str(parts_folder(Path(folder)))},
         "http_headers": headers,
         "format": (f"bv*[height<={height}]+ba/b[height<={height}]/bv*+ba/b" if height.isdecimal() else "bv*+ba/b"),
         "merge_output_format": "mp4",
@@ -272,7 +273,9 @@ def download(stream, cookies, title, folder, quality, part="Фильм"):
     if ffmpeg:
         options["ffmpeg_location"] = ffmpeg
     with YoutubeDL(options) as ydl:
-        return ydl.download([stream["url"]])
+        code = ydl.download([stream["url"]])
+    tidy_parts(Path(folder))
+    return code
 
 
 def save_poster(folder, poster, referer):
@@ -292,56 +295,6 @@ def save_poster(folder, poster, referer):
         pass
 
 
-def part_names(episodes):
-    """Short names for the progress list (no spaces) and file names for each episode."""
-    if len(episodes) == 1:
-        return [("Фильм", None)]
-    names = []
-    for number, episode in enumerate(episodes, 1):
-        file_name = clean_title(episode["name"].replace(" / ", " - "), f"x/{number:02d}")
-        names.append((f"Часть{number}", file_name))
-    return names
-
-
-def download_direct(found, args):
-    """The player gave its stream link in its own code: download it with no browser and no ads."""
-    from perfora.engines.embeds import UA
-
-    episodes = found["episodes"]
-    title = clean_title(found["title"], args.url)
-    say(f"{title} — фильм")
-    if found["others"]:
-        say(f"На странице ещё плееров: {found['others']}, беру первый")
-    say(f"Поток: {urlsplit(episodes[0]['url']).hostname}")
-    if args.list:
-        say(json.dumps({"title": title, "stream": episodes[0]["url"],
-                        "episodes": [e["name"] for e in episodes]}, ensure_ascii=False))
-        return 0
-    folder = Path(args.output) / title
-    folder.mkdir(parents=True, exist_ok=True)
-    say(f"Папка: {folder}")
-    save_poster(folder, found["poster"], args.url)
-    names = part_names(episodes)
-    failed = 0
-    say(f"@@progress 0 {len(episodes)}")
-    for number, (episode, (part, file_name)) in enumerate(zip(episodes, names), 1):
-        stream = dict(url=episode["url"], headers={"Referer": episode["referer"], "User-Agent": UA})
-        try:
-            code = download(stream, {}, file_name or title, str(folder), args.quality, part)
-        except Exception as error:  # noqa: BLE001
-            say(f"Не удалось скачать {episode['name'] or 'поток'}: {type(error).__name__}: {str(error)[:300]}")
-            code = 1
-        if code:
-            say(f"@@file-error {part}")
-            failed += 1
-        say(f"@@progress {number} {len(episodes)}")
-    if failed == len(episodes):
-        say("Напрямую поток не отдался, пробую через плеер в браузере")
-        return None
-    say(f"Сохранено: {folder}")
-    return 0
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("url")
@@ -353,17 +306,6 @@ def main():
     parser.add_argument("--list", action="store_true", help="Только найти поток")
     args = parser.parse_args()
     Path(args.output).mkdir(parents=True, exist_ok=True)
-    if not args.visible:
-        try:
-            from perfora.engines.embeds import find
-            found = find(args.url, args.quality, log=say)
-        except Exception as error:  # noqa: BLE001 — any trouble here: the browser still has a go
-            say(f"Без браузера не вышло ({type(error).__name__}), открываю плеер")
-            found = None
-        if found:
-            code = download_direct(found, args)
-            if code is not None:
-                return code
     wait = 300 if args.visible else 75
     title, stream, cookies, poster = catch_stream(args.url, args.headless and not args.visible, args.minimized,
                                           args.visible, wait)

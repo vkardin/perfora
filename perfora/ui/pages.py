@@ -999,7 +999,8 @@ class SettingsPage(Page):
 
         browser = Segmented([("background", "Скрыт"), ("minimized", "Свёрнут"), ("visible", "Окно")], s["browser"])
         browser.changed.connect(lambda value: self.put("browser", value))
-        block("Браузер для Rezka", "Если сайт просит проверку, выбери «Окно» и пройди её один раз.", browser)
+        block("Браузер для сайтов", "Rezka и кинотеатры, которые прячут плеер. Если сайт просит проверку, "
+              "выбери «Окно» и пройди её один раз.", browser)
 
         jobs = Segmented([(1, "1"), (2, "2"), (3, "3")], int(s.get("max_jobs", 3)))
         jobs.changed.connect(lambda value: (self.put("max_jobs", value), ctx.jobs.fill()))

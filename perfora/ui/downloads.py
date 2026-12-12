@@ -3,15 +3,18 @@ import re
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QStringListModel, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+import json
+
+from PySide6.QtCore import QStringListModel, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QGuiApplication, QKeySequence, QPixmap, QShortcut
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
                                QListWidget, QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import theme
 from ..core.jobs import Job
 from ..core.runner import OneShot
-from ..core.sources import Request, has_extractor, source_for, source_for_now, valid_folder
+from ..core.sources import PLAYER_KINDS, Request, has_extractor, source_for, source_for_now, valid_folder
 from .widgets import EmptyDownloads, FilmStrip, Row, button, icon_button, label, page_header
 
 
@@ -105,6 +108,8 @@ class DownloadsPage(QWidget):
         self.check = None
         self.voices = []
         self.source = None
+        self.catalog = None          # what the last check of a player page found (engines/players.summary)
+        self.network = QNetworkAccessManager(self)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 22, 28, 14)
@@ -147,18 +152,25 @@ class DownloadsPage(QWidget):
         box.addLayout(top)
 
         self.options_row = QWidget()
-        options = QHBoxLayout(self.options_row)
-        options.setContentsMargins(0, 0, 0, 0)
-        options.setSpacing(10)
+        rows = QVBoxLayout(self.options_row)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(8)
+        options = QHBoxLayout()
+        options.setSpacing(12)
+        extras = QHBoxLayout()
+        extras.setSpacing(14)
+        rows.addLayout(options)
+        rows.addLayout(extras)
         self.tag = label("", "SourceTag")
-        options.addWidget(self.tag)
         self.season = self._spin("Сезон")
+        self.season[1].valueChanged.connect(lambda _value: self.show_found())
         self.start = self._spin("С серии")
         self.voice = QComboBox()
         self.voice.setEditable(True)
-        self.voice.setMinimumWidth(240)
-        self.voice.lineEdit().setPlaceholderText("Озвучка — нажми «Проверить»")
-        self.voice_box = self._field("Озвучка", self.voice)
+        self.voice.setMinimumWidth(260)
+        self.voice.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.voice.lineEdit().setPlaceholderText("нажми «Проверить»")
+        self.voice_box = self._field("Озвучка", self.voice, grow=True)
         self.quality = QComboBox()
         self.quality.setEditable(True)
         self.quality.addItems(["2160", "1440", "1080", "720", "480", "360"])
@@ -167,15 +179,38 @@ class DownloadsPage(QWidget):
         self.quality_box = self._field("Качество", self.quality)
         self.audio = QCheckBox("Только звук")
         self.follow = QCheckBox("Следить за новыми")
-        self.follow.setToolTip("Добавить в «Подписки»: новые серии и видео будут скачиваться сами")
-        for widget in (self.season[0], self.start[0], self.voice_box, self.quality_box):
+        self.follow.setToolTip("Добавить в «Подписки»: новые серии и сезоны будут скачиваться сами")
+        for widget in (self.season[0], self.start[0]):
             options.addWidget(widget)
-        options.addWidget(self.audio)
-        options.addWidget(self.follow)
-        options.addStretch(1)
-        options.addWidget(button("В очередь", self.download_later, "Quiet",
-                                 "Скачать позже, когда освободится слот"))
+        options.addWidget(self.voice_box, 1)
+        options.addWidget(self.quality_box)
+        extras.addWidget(self.tag)
+        extras.addWidget(self.audio)
+        extras.addWidget(self.follow)
+        extras.addStretch(1)
+        extras.addWidget(button("В очередь", self.download_later, "Quiet",
+                                "Скачать позже, когда освободится слот"))
         box.addWidget(self.options_row)
+        self.found = QFrame()
+        self.found.setObjectName("Found")
+        found = QHBoxLayout(self.found)
+        found.setContentsMargins(10, 10, 14, 10)
+        found.setSpacing(14)
+        self.found_poster = label("", "FoundPoster")
+        self.found_poster.setFixedSize(48, 70)
+        self.found_poster.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        found.addWidget(self.found_poster)
+        found_text = QVBoxLayout()
+        found_text.setSpacing(4)
+        self.found_title = label("", "FoundTitle", wrap=True)
+        self.found_meta = label("", "FoundMeta", wrap=True)
+        found_text.addStretch(1)
+        found_text.addWidget(self.found_title)
+        found_text.addWidget(self.found_meta)
+        found_text.addStretch(1)
+        found.addLayout(found_text, 1)
+        self.found.hide()
+        box.addWidget(self.found)
         self.hint = label("", "Hint", wrap=True)
         box.addWidget(self.hint)
         outer.addWidget(bar)
@@ -236,13 +271,13 @@ class DownloadsPage(QWidget):
         self.rebuild()
 
     # ---------------------------------------------------------------- form
-    def _field(self, caption, widget):
+    def _field(self, caption, widget, grow=False):
         box = QWidget()
         layout = QHBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
         layout.addWidget(label(caption, "Field"))
-        layout.addWidget(widget)
+        layout.addWidget(widget, 1 if grow else 0)
         return box
 
     def _spin(self, caption):
@@ -271,6 +306,10 @@ class DownloadsPage(QWidget):
             if self.voice.count():
                 self.voice.clear()
                 self.voice.setEditText("")
+            if self.catalog is not None:
+                self.catalog = None
+                self.season[1].setRange(1, 999)
+            self.found.hide()
 
     def shown(self):
         urls = list(dict.fromkeys(item["url"] for item in self.ctx.history.items))[:300]
@@ -298,8 +337,9 @@ class DownloadsPage(QWidget):
 
     def on_enter(self):
         self.on_url(self.url.text())
-        needs_voice = (self.source is not None and self.source.name == "rezka"
-                       and not self.voice.currentText().split(" — ")[0].strip().isdecimal())
+        needs_voice = self.source is not None and (
+            (self.source.name == "rezka" and not self.voice.currentText().split(" — ")[0].strip().isdecimal())
+            or (self.source.name == "browser" and self.catalog is None))
         if needs_voice:
             self.run_check()
         else:
@@ -316,7 +356,7 @@ class DownloadsPage(QWidget):
         self.on_url(url)
         if title:
             self.say(f"Выбрано: {title}")
-        if check and self.source is not None and self.source.name == "rezka":
+        if check and self.source is not None and self.source.name in ("rezka", "browser"):
             self.run_check()
 
     def _resolve_later(self, text):
@@ -346,6 +386,7 @@ class DownloadsPage(QWidget):
         self.start[0].setVisible("start" in options and not is_film)
         self.voice_box.setVisible("voice" in options)
         self.quality_box.setVisible("quality" in options)
+        self.options_spacer_fix()
         self.audio.setVisible("audio" in options)
         self.follow.setVisible(self.source is not None and not is_film)
         self.tag.setVisible(self.source is not None)
@@ -355,8 +396,7 @@ class DownloadsPage(QWidget):
             None: "",
             "rezka": "Сначала «Проверить», чтобы выбрать озвучку. Уже скачанные серии пропускаются.",
             "ytdlp": "Плейлисты и каналы качаются целиком; «С серии» — с какого видео начать.",
-            "browser": "Откроется плеер сайта и поймается видеопоток. Нужна другая серия или озвучка — "
-                       "выбери в настройках браузер «Окно» и включи её в плеере сам.",
+            "browser": "«Проверить» прочитает плеер сайта: сезоны, серии и озвучки. Реклама не скачивается.",
         }
         hint = hints[self.source.name if self.source else None]
         seen = self.ctx.history.for_url(text) if self.source else []
@@ -364,8 +404,18 @@ class DownloadsPage(QWidget):
             hint = (self.already(seen) + "\n" + hint).strip()
         self.say(hint)
         self.options_row.setVisible(self.source is not None)
-        self.start[1].setToolTip("Номер серии" if self.source and self.source.name == "rezka"
+        self.start[1].setToolTip("Номер серии" if self.source and self.source.name in ("rezka", "browser")
                                  else "Номер видео в плейлисте")
+
+    def options_spacer_fix(self):
+        """Without the voice field the first row keeps its fields on the left instead of spreading out."""
+        layout = self.options_row.layout().itemAt(0).layout()
+        voice_index = layout.indexOf(self.voice_box)
+        layout.setStretch(voice_index, 1 if self.voice_box.isVisibleTo(self.options_row) else 0)
+        if layout.count() and layout.itemAt(layout.count() - 1).spacerItem() is None:
+            layout.addStretch(0)
+        last = layout.count() - 1
+        layout.setStretch(last, 0 if self.voice_box.isVisibleTo(self.options_row) else 1)
 
     def request(self):
         url = self.url.text().strip()
@@ -440,6 +490,7 @@ class DownloadsPage(QWidget):
         self.check_profile = profile
         self.voices = []
         self.check_lines = []
+        self.catalog = None
         self.check = OneShot(command, profile, self)
         self.check.line.connect(self.on_check_line)
         self.check.finished.connect(self.on_check_done)
@@ -449,6 +500,12 @@ class DownloadsPage(QWidget):
         self.check.start()
 
     def on_check_line(self, line):
+        if line.startswith("@@catalog "):
+            try:
+                self.catalog = json.loads(line[len("@@catalog "):])
+            except ValueError:
+                self.catalog = None
+            return
         if line.startswith("@@"):
             return
         self.ctx.log(line + "\n")
@@ -476,16 +533,99 @@ class DownloadsPage(QWidget):
             if self.voices:
                 self.voice.setFocus()
                 self.voice.showPopup()
+        elif self.source and self.source.name == "browser" and self.catalog:
+            self.apply_catalog()
         elif self.source and self.source.name == "browser":
             found = next((line for line in self.check_lines if line.startswith("{")), "")
             title = next((line.rsplit(" — ", 1)[0] for line in self.check_lines if line.endswith(" — фильм")), "")
-            self.say(f"Поток найден: {title}. Можно скачивать." if found else "Поток не найден, подробности в журнале.",
-                     error=not found)
+            self.say(f"Список серий не найден, но поток из плеера пойман: {title}. Можно скачивать." if found
+                     else "Поток не найден, подробности в журнале.", error=not found)
         else:
             count = sum(1 for line in self.check_lines if " — " in line)
             first = self.check_lines[0].split(" — ", 1)[-1] if self.check_lines else ""
             self.say(f"Найдено видео: {count}. {first}" if count > 1 else f"Видео: {first}")
         self.ctx.status("Проверка готова")
+
+    def apply_catalog(self):
+        """A player page was read: fill the season, episode and voice fields from what it has."""
+        info = self.catalog
+        url = self.url.text().strip()
+        PLAYER_KINDS[url] = info["kind"]
+        voice = self.voice.currentText()
+        self.on_url(url)
+        self.voice.clear()
+        self.voice.addItems(self.voices)
+        if voice and voice in self.voices:
+            self.voice.setCurrentText(voice)
+        if info["kind"] == "series" and info["seasons"]:
+            seasons = info["seasons"]
+            current = self.season[1].value()
+            self.season[1].setRange(min(seasons), max(seasons))
+            self.season[1].setValue(current if current in seasons else seasons[0])
+        self.show_found()
+        many = len(self.voices) > 1
+        if info["kind"] == "series":
+            self.say("Выбери сезон" + (", озвучку" if many else "") + " и с какой серии начать, потом «Скачать». "
+                     "Уже скачанные серии пропустятся.")
+        else:
+            self.say("Выбери озвучку и нажми «Скачать»." if many else "Можно скачивать.")
+        if many:
+            self.voice.setFocus()
+            self.voice.showPopup()
+
+    def show_found(self):
+        info = self.catalog
+        if not info or self.source is None or self.source.name != "browser":
+            self.found.hide()
+            return
+        self.found_title.setText(info.get("title") or self.source.describe(self.url.text()))
+        parts = []
+        voices = len(info.get("voices") or [])
+        if info["kind"] == "series":
+            seasons = info["seasons"]
+            parts.append("Сериал")
+            if len(seasons) > 1:
+                parts.append(f"{len(seasons)} {plural(len(seasons), 'сезон', 'сезона', 'сезонов')}")
+            count = info["episodes"].get(str(self.season[1].value()), 0)
+            if count:
+                parts.append(f"в сезоне {self.season[1].value()}: {count} "
+                             f"{plural(count, 'серия', 'серии', 'серий')}")
+        else:
+            parts.append("Фильм")
+        if voices:
+            parts.append(f"{voices} {plural(voices, 'озвучка', 'озвучки', 'озвучек')}")
+        parts.append(f"плеер {info.get('player') or '—'}")
+        self.found_meta.setText(" · ".join(parts))
+        poster = info.get("poster") or ""
+        if poster != getattr(self, "_poster_url", None):
+            self._poster_url = poster
+            self.found_poster.clear()
+            self.found_poster.setVisible(bool(poster))
+            if poster:
+                request = QNetworkRequest(QUrl(poster))
+                request.setRawHeader(b"Referer", self.url.text().strip().encode())
+                reply = self.network.get(request)
+                reply.finished.connect(lambda r=reply, u=poster: self._poster_arrived(r, u))
+        self.found.show()
+
+    def _poster_arrived(self, reply, url):
+        data = bytes(reply.readAll())
+        reply.deleteLater()
+        if url != getattr(self, "_poster_url", None):
+            return
+        pixmap = QPixmap()
+        if not data or not pixmap.loadFromData(data):
+            self.found_poster.hide()
+            return
+        ratio = self.devicePixelRatioF() or 1.0
+        size = self.found_poster.size() * ratio
+        scaled = pixmap.scaled(size, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                               Qt.TransformationMode.SmoothTransformation)
+        scaled = scaled.copy((scaled.width() - size.width()) // 2, (scaled.height() - size.height()) // 2,
+                             size.width(), size.height())
+        scaled.setDevicePixelRatio(ratio)
+        self.found_poster.setPixmap(scaled)
+        self.found_poster.show()
 
     # ---------------------------------------------------------------- list
     def rebuild(self):
@@ -555,3 +695,11 @@ class DownloadsPage(QWidget):
             os.startfile(Path(folder))
         except OSError as error:
             QMessageBox.warning(self, "Папка", str(error))
+
+
+def plural(count, one, few, many):
+    if count % 10 == 1 and count % 100 != 11:
+        return one
+    if 2 <= count % 10 <= 4 and not 12 <= count % 100 <= 14:
+        return few
+    return many

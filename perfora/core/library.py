@@ -51,6 +51,7 @@ def scan(folder):
         return []
     wanted = VIDEO | AUDIO | PARTIAL
     for directory, dirs, names in os.walk(root):
+        dirs[:] = [name for name in dirs if not name.startswith(".")]   # hidden download parts
         depth = len(Path(directory).relative_to(root).parts)
         if depth >= 3:
             dirs[:] = []         # deeper folders are never shown: do not even walk them

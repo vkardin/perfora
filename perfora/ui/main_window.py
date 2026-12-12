@@ -55,23 +55,34 @@ class MainWindow(QMainWindow):
 
         sidebar = QWidget()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(64)
+        sidebar.setFixedWidth(196)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(10, 14, 10, 12)
-        side.setSpacing(6)
-        side.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        side.setContentsMargins(12, 16, 12, 12)
+        side.setSpacing(2)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(6, 0, 0, 0)
+        brand.setSpacing(10)
         logo = QLabel()
         logo.setToolTip(f"{APP_NAME} {VERSION}")
         pixmap = QPixmap(asset("logo_88.png"))
         if not pixmap.isNull():
             ratio = self.devicePixelRatioF() or 1.0
-            scaled = pixmap.scaled(int(36 * ratio), int(36 * ratio), Qt.AspectRatioMode.KeepAspectRatio,
+            scaled = pixmap.scaled(int(32 * ratio), int(32 * ratio), Qt.AspectRatioMode.KeepAspectRatio,
                                    Qt.TransformationMode.SmoothTransformation)
             scaled.setDevicePixelRatio(ratio)
             logo.setPixmap(scaled)
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        side.addWidget(logo)
-        side.addSpacing(14)
+        brand.addWidget(logo)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        brand_name = QLabel(APP_NAME)
+        brand_name.setObjectName("BrandName")
+        brand_version = QLabel(VERSION)
+        brand_version.setObjectName("BrandVersion")
+        names.addWidget(brand_name)
+        names.addWidget(brand_version)
+        brand.addLayout(names, 1)
+        side.addLayout(brand)
+        side.addSpacing(18)
 
         self.stack = QStackedWidget()
         self.log_page = LogPage(self)
@@ -94,7 +105,7 @@ class MainWindow(QMainWindow):
             item.clicked.connect(lambda _=False, i=index: self.go(i))
             if glyph == "settings":
                 side.addStretch(1)
-            side.addWidget(item, 0, Qt.AlignmentFlag.AlignHCenter)
+            side.addWidget(item)
             self.nav.append(item)
             self.pages[glyph] = index
             QShortcut(QKeySequence(f"Ctrl+{index + 1}"), self, activated=lambda i=index: self.go(i))
@@ -103,8 +114,10 @@ class MainWindow(QMainWindow):
 
         bar = QStatusBar()
         self.status_label = QLabel("Готово")
+        self.status_label.setContentsMargins(10, 0, 0, 0)
         bar.addWidget(self.status_label, 1)
         self.folder_label = QLabel()
+        self.folder_label.setContentsMargins(0, 0, 10, 0)
         self.folder_label.setToolTip("Открыть папку загрузок")
         self.folder_label.linkActivated.connect(lambda _link: self.open_path(self.settings["folder"]))
         bar.addPermanentWidget(self.folder_label)
@@ -353,6 +366,10 @@ class MainWindow(QMainWindow):
                           embed_subtitles=bool(self.settings.get("embed_subtitles", True)))
         if source.name == "ytdlp":
             request.extra["archive"] = archive_path(item)
+        if source.name == "browser":
+            from ..core.sources import PLAYER_KINDS
+            PLAYER_KINDS.setdefault(item["url"].strip(), "series")
+            request.extra["follow"] = True          # new seasons too, not only new episodes
         if self.ffmpeg:
             request.extra["ffmpeg"] = self.ffmpeg
         job = self.downloads.make_job(source, request)

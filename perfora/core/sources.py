@@ -214,30 +214,42 @@ class YtDlpSource(Source):
         return command + ["--", request.url]
 
 
+# What a check found out about a player page: "series" or "film". Until then a page counts as a film.
+PLAYER_KINDS = {}
+
+
 class BrowserSource(Source):
-    """Any other site with a video player: online cinemas with embedded players (Alloha, Collaps,
-    Kodik-like and others). Chromium opens the page, presses Play and catches the stream."""
+    """Any other site with a video player (online cinemas). engines/player.py reads the player's own
+    playlist — every season and voice, no ads — and only falls back to catching the stream in Chromium."""
     name = "browser"
-    title = "Браузерный перехват"
+    title = "Плеер сайта"
     uses_browser = True
-    options = ("quality",)
+    options = ("season", "start", "voice", "quality")
 
     def matches(self, url):
         return urlsplit(url).scheme in ("http", "https")
 
     def kind(self, url):
-        return "film"
+        return PLAYER_KINDS.get(url.strip(), "film")
 
     def describe(self, url):
         host = (urlsplit(url).hostname or "сайт").removeprefix("www.")
-        return f"{host}, через плеер"
+        return f"{host}, плеер сайта"
+
+    def label(self, request):
+        base = super().label(request)
+        if self.kind(request.url) == "series":
+            base += f", сезон {request.season}"
+            if request.start > 1:
+                base += f" с {request.start} серии"
+        return base
 
     def headless(self, request):
         return request.browser == "background"
 
     def _base(self, request):
-        command = worker_command("sniff") + [request.url, "--output", request.folder,
-                                             "--quality", str(request.quality)]
+        command = worker_command("player") + [request.url, "--output", request.folder,
+                                              "--quality", str(request.quality)]
         if request.browser == "minimized":
             command.append("--minimized")
         if request.browser == "visible":
@@ -245,10 +257,18 @@ class BrowserSource(Source):
         return command
 
     def check_command(self, request):
-        return self._base(request) + ["--list"]
+        return self._base(request) + ["--list", "--season", str(request.season)]
 
     def download_command(self, request):
-        return self._base(request)
+        command = self._base(request) + ["--season", str(request.season), "--start", str(request.start),
+                                         "--episode-workers", str(request.episode_workers)]
+        if request.voice.strip():
+            command += ["--voice", request.voice.strip()]
+        if request.extra.get("follow"):
+            command.append("--follow")
+        if not request.embed_subtitles:
+            command.append("--keep-srt")
+        return command
 
 
 BrowserSource.instance = BrowserSource()

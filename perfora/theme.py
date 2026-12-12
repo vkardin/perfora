@@ -60,16 +60,26 @@ QToolTip {{ background: {RAISED}; color: {SCREEN}; border: 1px solid {LINE}; pad
 QWidget#Sidebar {{ background: {SURFACE}; border-right: 1px solid {LINE}; }}
 QLabel#Brand {{ font-family: {DISPLAY}; font-size: 24px; color: {SCREEN}; }}
 QLabel#BrandSub {{ color: {SCREEN_FAINT}; font-size: {SIZE_HINT}px; }}
-QPushButton#Nav {{
-    font-family: {ICONS}; font-size: 17px; padding: 0; border: none; border-radius: 8px;
-    background: transparent; color: {SCREEN_FAINT};
-}}
-QPushButton#Nav:hover {{ background: {RAISED}; color: {SCREEN}; }}
-QPushButton#Nav:checked {{ background: {TUNGSTEN_GLOW}; color: {TUNGSTEN}; }}
+QPushButton#Nav {{ padding: 0; border: none; border-radius: 8px; background: transparent; }}
+QPushButton#Nav:hover {{ background: {RAISED}; }}
+QPushButton#Nav:checked {{ background: {TUNGSTEN_GLOW}; }}
+QLabel#NavGlyph {{ font-family: {ICONS}; font-size: 16px; color: {SCREEN_FAINT}; background: transparent; }}
+QLabel#NavText {{ font-size: {SIZE_SMALL + 1}px; color: {SCREEN_DIM}; background: transparent; }}
+QLabel#NavGlyph[hover="true"], QLabel#NavText[hover="true"] {{ color: {SCREEN}; }}
+QLabel#NavGlyph[active="true"], QLabel#NavText[active="true"] {{ color: {TUNGSTEN}; }}
+QLabel#NavText[active="true"] {{ font-weight: 600; }}
 QLabel#NavBadge {{
-    background: {TUNGSTEN}; color: {TUNGSTEN_INK}; border-radius: 7px; padding: 0 4px;
-    font-family: {BODY}; font-size: 10px; font-weight: 700; min-height: 14px; min-width: 8px;
+    background: {TUNGSTEN}; color: {TUNGSTEN_INK}; border-radius: 8px; padding: 0 6px;
+    font-family: {BODY}; font-size: 11px; font-weight: 700; min-height: 16px; min-width: 6px;
 }}
+QLabel#BrandName {{ font-family: {DISPLAY}; font-size: 20px; color: {SCREEN}; background: transparent; }}
+QLabel#BrandVersion {{ color: {SCREEN_FAINT}; font-size: {SIZE_HINT}px; background: transparent; }}
+
+/* what a link check found */
+QFrame#Found {{ background: {RAISED}; border: 1px solid {LINE}; border-radius: {RADIUS_PANEL}px; }}
+QLabel#FoundTitle {{ font-family: {DISPLAY}; font-size: 17px; color: {SCREEN}; background: transparent; }}
+QLabel#FoundMeta {{ color: {SCREEN_DIM}; font-size: {SIZE_SMALL}px; background: transparent; }}
+QLabel#FoundPoster {{ background: {GRAPHITE}; border-radius: 6px; }}
 
 /* page typography */
 QLabel#PageTitle {{ font-family: {DISPLAY}; font-size: {SIZE_DISPLAY}px; color: {SCREEN}; }}
@@ -191,7 +201,8 @@ QScrollBar:horizontal {{ height: 0; }}
 QProgressBar {{ background: {RAISED}; border: none; border-radius: 3px; max-height: 6px; text-align: center; }}
 QProgressBar::chunk {{ background: {TUNGSTEN}; border-radius: 3px; }}
 
-QStatusBar {{ background: {SURFACE}; border-top: 1px solid {LINE}; color: {SCREEN_DIM}; }}
+QStatusBar {{ background: {SURFACE}; border-top: 1px solid {LINE}; color: {SCREEN_DIM}; min-height: 26px; }}
+QStatusBar::item {{ border: none; }}
 QStatusBar QLabel {{ color: {SCREEN_DIM}; font-size: {SIZE_HINT}px; }}
 QMessageBox {{ background: {SURFACE}; }}
 """

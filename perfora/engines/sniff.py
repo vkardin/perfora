@@ -1,6 +1,8 @@
 """Universal engine for sites without a yt-dlp extractor (online cinemas with embedded players).
 
-Opens the page in Chromium, starts the player, catches the video stream the player
+First it reads the page and its player frames as plain HTML: Playerjs players (HDVB, Ashdi and
+others) keep the stream link right there, so no browser starts and no ads play (engines/embeds.py).
+Otherwise it opens the page in Chromium, starts the player, catches the video stream the player
 requests (HLS .m3u8 / DASH .mpd / .mp4) inside any frame and downloads it with yt-dlp,
 sending the same Referer/Origin/User-Agent/cookies the player used.
 
@@ -17,8 +19,8 @@ from urllib.parse import urlsplit
 
 STREAM = re.compile(r"\.(m3u8|mpd)(?:$|[?#])|/manifest|master\.txt|playlist\.txt", re.IGNORECASE)
 FILE = re.compile(r"\.mp4(?:$|[?#])", re.IGNORECASE)
-ADS = re.compile(r"(ads?|adv|banner|vast|vpaid|preroll|doubleclick|googlesyndication|yandex\.ru/ads|"
-                 r"mc\.yandex|adfox|adriver|betting|casino|1xbet|pin-up|trailer|promo)", re.IGNORECASE)
+ADS = re.compile(r"((?<![a-z])(ads?|adv)(?![a-z])|banner|vast|vpaid|preroll|midroll|doubleclick|googlesyndication|"
+                 r"yandex\.ru/ads|mc\.yandex|adfox|adriver|betting|casino|1xbet|pin-up|trailer|promo)", re.IGNORECASE)
 TITLE_JUNK = re.compile(r"\s*(смотреть|watch|онлайн|online|бесплатно|в хорошем качестве|hd|hdrezka|"
                         r"\|.*|—.*сайт.*|\(\s*\d{4}\s*\)\s*$)", re.IGNORECASE)
 
@@ -121,6 +123,17 @@ def click_players(page):
     return clicked
 
 
+def load_lazy_frames(page):
+    """Players whose link waits in data-src until a click (skomua and many others): load them now."""
+    try:
+        page.evaluate("""() => document.querySelectorAll('iframe').forEach(f => {
+            const link = f.dataset.src || f.dataset.lazySrc || f.dataset.url;
+            if (link && (!f.getAttribute('src') || f.getAttribute('src') === 'about:blank')) f.src = link;
+        })""")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def scroll_to_player(page):
     try:
         page.evaluate("""() => {
@@ -161,6 +174,7 @@ def catch_stream(url, headless, minimized, visible, wait_seconds):
             page.goto(url, wait_until="domcontentloaded", timeout=60000)
             title = clean_title(page.title(), url)
             say(f"{title} — фильм")
+            load_lazy_frames(page)
             try:
                 poster = page.evaluate("""() => {
                     const m = document.querySelector('meta[property="og:image"]');
@@ -203,7 +217,7 @@ def catch_stream(url, headless, minimized, visible, wait_seconds):
             browser.close()
 
 
-def download(stream, cookies, title, folder, quality):
+def download(stream, cookies, title, folder, quality, part="Фильм"):
     from yt_dlp import YoutubeDL
 
     headers = {}
@@ -235,9 +249,9 @@ def download(stream, cookies, title, folder, quality):
                 state["last"] = now
                 speed = int(info.get("speed") or 0)
                 eta = int(info.get("eta") if info.get("eta") is not None else -1)
-                say(f"@@stats Фильм {min(99, percent)} {speed} {eta}")
+                say(f"@@stats {part} {min(99, percent)} {speed} {eta}")
         elif info.get("status") == "finished":
-            say("@@file Фильм 100")
+            say(f"@@file {part} 100")
 
     height = str(quality or "").strip()
     options = {
@@ -261,6 +275,73 @@ def download(stream, cookies, title, folder, quality):
         return ydl.download([stream["url"]])
 
 
+def save_poster(folder, poster, referer):
+    if not poster:
+        return
+    try:
+        from urllib.request import Request, urlopen
+        target = folder / "poster.jpg"
+        if not target.exists():
+            with urlopen(Request(poster, headers={"User-Agent": "Mozilla/5.0", "Referer": referer}),
+                         timeout=20) as response:
+                from perfora.engines.foldericon import write_file
+                write_file(target, response.read())
+        from perfora.engines.foldericon import set_folder_poster
+        set_folder_poster(folder, target)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def part_names(episodes):
+    """Short names for the progress list (no spaces) and file names for each episode."""
+    if len(episodes) == 1:
+        return [("Фильм", None)]
+    names = []
+    for number, episode in enumerate(episodes, 1):
+        file_name = clean_title(episode["name"].replace(" / ", " - "), f"x/{number:02d}")
+        names.append((f"Часть{number}", file_name))
+    return names
+
+
+def download_direct(found, args):
+    """The player gave its stream link in its own code: download it with no browser and no ads."""
+    from perfora.engines.embeds import UA
+
+    episodes = found["episodes"]
+    title = clean_title(found["title"], args.url)
+    say(f"{title} — фильм")
+    if found["others"]:
+        say(f"На странице ещё плееров: {found['others']}, беру первый")
+    say(f"Поток: {urlsplit(episodes[0]['url']).hostname}")
+    if args.list:
+        say(json.dumps({"title": title, "stream": episodes[0]["url"],
+                        "episodes": [e["name"] for e in episodes]}, ensure_ascii=False))
+        return 0
+    folder = Path(args.output) / title
+    folder.mkdir(parents=True, exist_ok=True)
+    say(f"Папка: {folder}")
+    save_poster(folder, found["poster"], args.url)
+    names = part_names(episodes)
+    failed = 0
+    say(f"@@progress 0 {len(episodes)}")
+    for number, (episode, (part, file_name)) in enumerate(zip(episodes, names), 1):
+        stream = dict(url=episode["url"], headers={"Referer": episode["referer"], "User-Agent": UA})
+        try:
+            code = download(stream, {}, file_name or title, str(folder), args.quality, part)
+        except Exception as error:  # noqa: BLE001
+            say(f"Не удалось скачать {episode['name'] or 'поток'}: {type(error).__name__}: {str(error)[:300]}")
+            code = 1
+        if code:
+            say(f"@@file-error {part}")
+            failed += 1
+        say(f"@@progress {number} {len(episodes)}")
+    if failed == len(episodes):
+        say("Напрямую поток не отдался, пробую через плеер в браузере")
+        return None
+    say(f"Сохранено: {folder}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("url")
@@ -272,6 +353,17 @@ def main():
     parser.add_argument("--list", action="store_true", help="Только найти поток")
     args = parser.parse_args()
     Path(args.output).mkdir(parents=True, exist_ok=True)
+    if not args.visible:
+        try:
+            from perfora.engines.embeds import find
+            found = find(args.url, args.quality, log=say)
+        except Exception as error:  # noqa: BLE001 — any trouble here: the browser still has a go
+            say(f"Без браузера не вышло ({type(error).__name__}), открываю плеер")
+            found = None
+        if found:
+            code = download_direct(found, args)
+            if code is not None:
+                return code
     wait = 300 if args.visible else 75
     title, stream, cookies, poster = catch_stream(args.url, args.headless and not args.visible, args.minimized,
                                           args.visible, wait)
@@ -287,19 +379,7 @@ def main():
     folder = Path(args.output) / title          # one folder per title, like Rezka downloads
     folder.mkdir(parents=True, exist_ok=True)
     say(f"Папка: {folder}")
-    if poster:
-        try:
-            from urllib.request import Request, urlopen
-            target = folder / "poster.jpg"
-            if not target.exists():
-                with urlopen(Request(poster, headers={"User-Agent": "Mozilla/5.0", "Referer": args.url}),
-                             timeout=20) as response:
-                    from perfora.engines.foldericon import write_file
-                    write_file(target, response.read())
-            from perfora.engines.foldericon import set_folder_poster
-            set_folder_poster(folder, target)
-        except Exception:  # noqa: BLE001
-            pass
+    save_poster(folder, poster, args.url)
     try:
         code = download(stream, cookies, title, str(folder), args.quality)
     except Exception as error:  # noqa: BLE001

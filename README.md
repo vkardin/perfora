@@ -1,47 +1,48 @@
 <!-- header:start -->
-<p align="center"><img src=".github/assets/banner-ru.png" alt="Perfora: Фильмы, сериалы и видео у вас на компьютере" width="100%"></p>
+<p align="center"><img src=".github/assets/banner-en.png" alt="Perfora: Films, series and videos on your computer" width="100%"></p>
 
 <p align="center">
-<a href="https://github.com/vkardin/perfora/tree/builds"><img src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/button-perfora-download-ru.svg" height="46" alt="Скачать"></a>
+<a href="https://github.com/vkardin/perfora/tree/builds"><img src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/button-perfora-download-en.svg" height="46" alt="Download"></a>
 </p>
 
-<p align="center">Windows 10 и 11 · бесплатно</p>
+<p align="center">Windows 10 and 11 · free<br>
+<b>English</b> · <a href="README.ru.md">Русский</a> · <a href="README.uk.md">Українська</a></p>
 <!-- header:end -->
 
-**Perfora** загружает фильмы, сериалы и видео на компьютер с Windows: целыми сезонами, с выбором озвучки и качества.
+**Perfora** downloads films, series and videos to a Windows computer: whole seasons at once, with the voice-over and quality you choose. The interface is in Russian.
 
-## Установка
+## Install
 
-Готовый установщик лежит в ветке [`builds`](../../tree/builds): `Perfora-<версия>-setup.exe`. Переносная версия: `Perfora-<версия>-win64.zip`.
+The installer is in the [`builds`](https://github.com/vkardin/perfora/tree/builds) branch: `Perfora-<version>-setup.exe`. The portable version is `Perfora-<version>-win64.zip`.
 
-Каждый пуш в `main` собирается заново.
+Every push to `main` is built again.
 
-## Что умеет
+## What it does
 
-- **Онлайн-кинотеатры:** любой сайт с плеером HDVB, Tortuga, Ashdi и другими на Playerjs. Сезон, серии и озвучка на выбор, без рекламы.
-- **Rezka** целыми сезонами с выбором озвучки и качества.
-- **YouTube, VK, Twitch** и сотни других сайтов через yt-dlp.
-- Библиотека с обложками, история загрузок, подписки на новые серии и сезоны, конвертер.
+- **Online cinemas:** any site with an HDVB, Tortuga, Ashdi or another Playerjs player. Pick the season, the episodes and the voice-over, with no adverts.
+- **Rezka** by whole seasons, with a choice of voice-over and quality.
+- **YouTube, VK, Twitch** and hundreds of other sites through yt-dlp.
+- A library with covers, download history, subscriptions to new episodes and seasons, and a converter.
 
-## Из исходников
+## Building from source
 
 ```
 py -m pip install PySide6 yt-dlp playwright HdRezkaApi beautifulsoup4 imageio-ffmpeg requests
 py Perfora.pyw
 ```
 
-Локальная сборка: `build_exe.bat`.
+Local build: `build_exe.bat`.
 
-Что изменилось в версиях, написано в [ИЗМЕНЕНИЯ.md](ИЗМЕНЕНИЯ.md).
+What changed between versions is written in [ИЗМЕНЕНИЯ.md](ИЗМЕНЕНИЯ.md) (in Russian).
 
-## Обратная связь и поддержка
+## Feedback and support
 
-- Ошибки и идеи: [GitHub Issues](https://github.com/vkardin/perfora/issues)
+- Bugs and ideas: [GitHub Issues](https://github.com/vkardin/perfora/issues)
 
 <!-- project-family:start -->
-## Другие программы
+## More programs
 
-<p><a href="https://vkardin.github.io/video-glow/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-video-glow-ru.svg" alt="Video Glow: Мягкий свет вокруг видео в цвет кадра"></a><a href="https://vkardin.github.io/leveler/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-leveler-ru.svg" alt="Leveler: Диалоги слышно, взрывы не оглушают"></a><a href="https://vkardin.github.io/snapt/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-snapt-ru.svg" alt="Snapt: Скриншот одной клавишей, стрелки сразу поверх"></a><a href="https://vkardin.github.io/video-drift/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-video-drift-ru.svg" alt="Video Drift: Видео в окошке поверх всего остального"></a><a href="https://vkardin.github.io/koly/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-koly-ru.svg" alt="Коли Є: Когда выключат и когда включат свет"></a><a href="https://github.com/vkardin/porih"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-porih-ru.svg" alt="Поріг: Маршрут курьера до самой двери, с кодом домофона"></a><a href="https://vkardin.github.io/blackoutmode/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-blackoutmode-ru.svg" alt="BlackoutMode: Ноутбук доживает до конца отключения"></a><a href="https://vkardin.github.io/tukk/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-tukk-ru.svg" alt="Tukk: Встряхнул телефон, загорелся фонарик"></a><a href="https://vkardin.github.io/klokko/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-klokko-ru.svg" alt="Klokko: Спокойные часы, пока телефон заряжается"></a><a href="https://vkardin.github.io/uni-homebot/ru/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-uni-homebot-ru.svg" alt="UNI: Домашний сервер отвечает в Telegram"></a></p>
+<p><a href="https://vkardin.github.io/video-glow/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-video-glow-en.svg" alt="Video Glow: Soft light around the video, in the colours of the picture"></a><a href="https://vkardin.github.io/leveler/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-leveler-en.svg" alt="Leveler: You hear the dialogue, explosions don’t blast"></a><a href="https://vkardin.github.io/snapt/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-snapt-en.svg" alt="Snapt: A screenshot in one key, arrows right on top"></a><a href="https://vkardin.github.io/video-drift/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-video-drift-en.svg" alt="Video Drift: Video in a small window above everything else"></a><a href="https://vkardin.github.io/koly/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-koly-en.svg" alt="Коли Є: When the power goes off, and when it is back"></a><a href="https://github.com/vkardin/porih"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-porih-en.svg" alt="Поріг: A courier’s route right to the door, with the intercom code"></a><a href="https://vkardin.github.io/blackoutmode/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-blackoutmode-en.svg" alt="BlackoutMode: Your laptop lasts until the power is back"></a><a href="https://vkardin.github.io/tukk/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-tukk-en.svg" alt="Tukk: Shake the phone, the flashlight is on"></a><a href="https://vkardin.github.io/klokko/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-klokko-en.svg" alt="Klokko: A calm clock while your phone charges"></a><a href="https://vkardin.github.io/uni-homebot/"><img align="top" width="50%" src="https://raw.githubusercontent.com/vkardin/vkardin/main/assets/readme/tile-uni-homebot-en.svg" alt="UNI: Your home server answers in Telegram"></a></p>
 
-<p align="center"><a href="https://vkardin.github.io/ru/">Все программы</a> · <a href="https://github.com/vkardin">github.com/vkardin</a></p>
+<p align="center"><a href="https://vkardin.github.io/">All programs</a> · <a href="https://github.com/vkardin">github.com/vkardin</a></p>
 <!-- project-family:end -->

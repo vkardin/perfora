@@ -1,3 +1,6 @@
+import faulthandler;faulthandler.enable()
+import traceback,sys as _s
+_s.excepthook=lambda *a:(print(''.join(traceback.format_exception(*a)),flush=True))
 import sys,os,shutil,time
 from pathlib import Path
 sys.path.insert(0,'.')
@@ -10,8 +13,9 @@ theme.load_fonts(PACKAGE_DIR/'assets/fonts');app.setStyleSheet(theme.with_images
 from perfora.ui.main_window import MainWindow
 from perfora.core.jobs import Job
 out=sys.argv[1];os.makedirs(out,exist_ok=True)
-w=MainWindow();w.settings['folder']='/tmp/pf/lib';w.resize(1080,720);w.show()
+print('window',flush=True);w=MainWindow();w.settings['folder']='/tmp/pf/lib';w.resize(1080,720);w.show()
 def shot(n):
+  print(n,flush=True)
   for _ in range(6): app.processEvents();time.sleep(.03)
   w.grab().save(f'{out}/{n}.png')
 shot('1-empty')

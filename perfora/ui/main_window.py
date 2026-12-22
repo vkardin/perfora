@@ -55,12 +55,12 @@ class MainWindow(QMainWindow):
 
         sidebar = QWidget()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(196)
+        sidebar.setFixedWidth(184)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(12, 16, 12, 12)
+        side.setContentsMargins(0, 20, 0, 14)
         side.setSpacing(2)
         brand = QHBoxLayout()
-        brand.setContentsMargins(6, 0, 0, 0)
+        brand.setContentsMargins(22, 0, 12, 0)
         brand.setSpacing(10)
         logo = QLabel()
         logo.setToolTip(f"{APP_NAME} {VERSION}")
@@ -72,15 +72,9 @@ class MainWindow(QMainWindow):
             scaled.setDevicePixelRatio(ratio)
             logo.setPixmap(scaled)
         brand.addWidget(logo)
-        names = QVBoxLayout()
-        names.setSpacing(0)
         brand_name = QLabel(APP_NAME)
         brand_name.setObjectName("BrandName")
-        brand_version = QLabel(VERSION)
-        brand_version.setObjectName("BrandVersion")
-        names.addWidget(brand_name)
-        names.addWidget(brand_version)
-        brand.addLayout(names, 1)
+        brand.addWidget(brand_name, 1)
         side.addLayout(brand)
         side.addSpacing(18)
 
@@ -101,7 +95,7 @@ class MainWindow(QMainWindow):
         self.nav = []
         for index, (glyph, title, page) in enumerate(pages):
             self.stack.addWidget(page)
-            item = NavButton(glyph, title)
+            item = NavButton(title)
             item.clicked.connect(lambda _=False, i=index: self.go(i))
             if glyph == "settings":
                 side.addStretch(1)
@@ -114,10 +108,10 @@ class MainWindow(QMainWindow):
 
         bar = QStatusBar()
         self.status_label = QLabel("Готово")
-        self.status_label.setContentsMargins(10, 0, 0, 0)
+        self.status_label.setContentsMargins(22, 0, 0, 0)
         bar.addWidget(self.status_label, 1)
         self.folder_label = QLabel()
-        self.folder_label.setContentsMargins(0, 0, 10, 0)
+        self.folder_label.setContentsMargins(0, 0, 18, 0)
         self.folder_label.setToolTip("Открыть папку загрузок")
         self.folder_label.linkActivated.connect(lambda _link: self.open_path(self.settings["folder"]))
         bar.addPermanentWidget(self.folder_label)
@@ -158,6 +152,7 @@ class MainWindow(QMainWindow):
         self.jobs.status.connect(self.status)
         self.jobs.listChanged.connect(self.update_badges)
         self.go(0)
+        self.downloads.url.setFocus()
 
         restored = self.jobs.restore_unfinished()
         if restored:
@@ -442,7 +437,7 @@ class MainWindow(QMainWindow):
                 self.update_state(f"У тебя последняя версия, {VERSION}")
             return
         self.update_info = info
-        self.update_link.setText(f'<a href="update" style="color:{theme.TUNGSTEN}; text-decoration:none">'
+        self.update_link.setText(f'<a href="update" style="color:{theme.LAMP}; text-decoration:none">'
                                  f'Доступна {info["version"]} — обновить</a>')
         self.update_link.show()
         self.update_state(f"Доступна версия {info['version']}")

@@ -20,13 +20,16 @@ from .widgets import EmptyDownloads, FilmStrip, Row, button, icon_button, label,
 
 class JobRow(Row):
     def __init__(self, page, job):
-        super().__init__()
+        super().__init__(name="Job")
         self.page, self.job = page, job
-        layout = QGridLayout(self)
-        layout.setContentsMargins(4, 14, 4, 14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 18, 0, 12)
+        outer.setSpacing(10)
+        layout = QGridLayout()
+        layout.setContentsMargins(theme.MARGIN, 0, theme.MARGIN - 8, 0)
         layout.setHorizontalSpacing(12)
         layout.setVerticalSpacing(6)
-        self.title = label(job.title, "MediaTitle", wrap=True)
+        self.title = label(job.title, "JobTitle", wrap=True)
         self.meta = label("", "MediaMeta")
         self.percent = label("", "Percent")
         self.percent.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -48,9 +51,11 @@ class JobRow(Row):
         layout.addLayout(head, 0, 0)
         layout.addWidget(self.percent, 0, 1)
         layout.addLayout(actions, 0, 2)
-        layout.addWidget(self.strip, 1, 0, 1, 3)
-        layout.addWidget(self.files, 2, 0, 1, 3)
         layout.setColumnStretch(0, 1)
+        self.files.setContentsMargins(theme.MARGIN, 0, theme.MARGIN, 0)
+        outer.addLayout(layout)
+        outer.addWidget(self.strip)
+        outer.addWidget(self.files)
         self.on_double_click = lambda: page.open_folder(self.job.folder) if self.job.folder else None
         self.setToolTip("Двойной щелчок — открыть папку")
         self.refresh()
@@ -60,7 +65,7 @@ class JobRow(Row):
         self.title.setText(job.title)
         state_text = {
             "queued": "в очереди", "running": "", "stopping": "останавливаю…", "paused": "на паузе",
-            "done": "скачано", "error": "ошибка, подробности в журнале",
+            "done": "", "error": "ошибка, подробности в журнале",
             "browser": "сайт просит проверку: включи «Окно» в настройках",
         }[job.state]
         parts = [job.source]
@@ -74,13 +79,14 @@ class JobRow(Row):
         if job.note:
             parts.append(job.note)
         self.meta.setText(", ".join(part for part in parts if part))
-        self.percent.setText("✓" if job.state == "done" else f"{job.percent:.0f}%")
+        self.percent.setText("готово" if job.state == "done" else f"{job.percent:.0f}%")
         tone = {"done": "done", "error": "error", "browser": "error", "paused": "paused"}.get(job.state, "")
         if self.percent.property("tone") != tone:
             self.percent.setProperty("tone", tone)
             self.percent.style().unpolish(self.percent)
             self.percent.style().polish(self.percent)
-        self.strip.set_frames(job.frames(), paused=job.state in ("paused", "stopping"))
+        self.strip.set_frames(job.frames(), paused=job.state in ("paused", "stopping"), numbered=job.total > 1,
+                              tall=job.state != "done")
         active = [(name, info) for name, info in job.files.items() if info["state"] == "active"]
         lines = []
         for name, info in active[-3:]:
@@ -112,16 +118,15 @@ class DownloadsPage(QWidget):
         self.network = QNetworkAccessManager(self)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 22, 28, 14)
-        outer.setSpacing(14)
-        outer.addLayout(page_header("Загрузки", "Фильмы, сериалы, видео и плейлисты с Rezka, YouTube, VK "
-                                                "и ещё сотен сайтов. Можно качать несколько сразу."))
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
         bar = QFrame()
-        bar.setObjectName("Bar")
+        bar.setObjectName("Lamp")
         box = QVBoxLayout(bar)
-        box.setContentsMargins(12, 12, 12, 12)
-        box.setSpacing(10)
+        box.setContentsMargins(theme.MARGIN, 18, theme.MARGIN, 20)
+        box.setSpacing(12)
+        box.addLayout(page_header("Загрузки"))
         top = QHBoxLayout()
         top.setSpacing(8)
         self.url = QLineEdit()
@@ -143,7 +148,7 @@ class DownloadsPage(QWidget):
         self.completer.setFilterMode(Qt.MatchFlag.MatchContains)
         self.url.setCompleter(self.completer)
         top.addWidget(self.url, 1)
-        top.addWidget(icon_button("paste", "Вставить из буфера", self.paste))
+        top.addWidget(icon_button("paste", "Вставить из буфера", self.paste, colour=theme.LAMP_INK))
         self.check_button = button("Проверить", self.run_check,
                                    tip="Узнать озвучки, серии или состав плейлиста")
         top.addWidget(self.check_button)
@@ -161,7 +166,7 @@ class DownloadsPage(QWidget):
         extras.setSpacing(14)
         rows.addLayout(options)
         rows.addLayout(extras)
-        self.tag = label("", "SourceTag")
+        self.tag = label("", "Field")
         self.season = self._spin("Сезон")
         self.season[1].valueChanged.connect(lambda _value: self.show_found())
         self.start = self._spin("С серии")
@@ -192,9 +197,8 @@ class DownloadsPage(QWidget):
                                 "Скачать позже, когда освободится слот"))
         box.addWidget(self.options_row)
         self.found = QFrame()
-        self.found.setObjectName("Found")
         found = QHBoxLayout(self.found)
-        found.setContentsMargins(10, 10, 14, 10)
+        found.setContentsMargins(0, 0, 0, 0)
         found.setSpacing(14)
         self.found_poster = label("", "FoundPoster")
         self.found_poster.setFixedSize(48, 70)
@@ -217,7 +221,7 @@ class DownloadsPage(QWidget):
 
         self.head = QWidget()
         head = QHBoxLayout(self.head)
-        head.setContentsMargins(0, 0, 0, 0)
+        head.setContentsMargins(theme.MARGIN, 12, theme.MARGIN - 8, 0)
         self.slots = label("", "Hint")
         head.addWidget(self.slots)
         head.addStretch(1)
@@ -232,7 +236,7 @@ class DownloadsPage(QWidget):
         self.scroll.setWidgetResizable(True)
         holder = QWidget()
         self.list = QVBoxLayout(holder)
-        self.list.setContentsMargins(0, 0, 8, 0)
+        self.list.setContentsMargins(0, 0, 0, 12)
         self.list.setSpacing(0)
         self.empty = EmptyDownloads()
         self.list.addWidget(self.empty)
@@ -242,7 +246,7 @@ class DownloadsPage(QWidget):
 
         self.queue_box = QWidget()
         queue = QVBoxLayout(self.queue_box)
-        queue.setContentsMargins(0, 0, 0, 0)
+        queue.setContentsMargins(theme.MARGIN, 12, theme.MARGIN, 12)
         queue.setSpacing(8)
         queue_head = QHBoxLayout()
         self.queue_title = label("Очередь", "Section")
@@ -255,7 +259,6 @@ class DownloadsPage(QWidget):
         queue_head.addWidget(self.queue_start)
         queue.addLayout(queue_head)
         self.queue_list = QListWidget()
-        self.queue_list.setMaximumHeight(120)
         self.queue_list.setToolTip("Двойной щелчок — начать сейчас")
         self.queue_list.itemDoubleClicked.connect(lambda _item: self.start_pending_now())
         self.queue_list.currentRowChanged.connect(lambda row: self.queue_remove.setEnabled(row >= 0))
@@ -330,8 +333,9 @@ class DownloadsPage(QWidget):
 
     def say(self, text, error=False):
         """Inline message under the link field instead of a modal dialog."""
-        color = theme.SAFELIGHT if error else theme.SCREEN_FAINT
-        self.hint.setStyleSheet(f"color: {color};")
+        self.hint.setProperty("error", bool(error))
+        self.hint.style().unpolish(self.hint)
+        self.hint.style().polish(self.hint)
         self.hint.setText(text)
         self.hint.setVisible(bool(text))
 
@@ -595,7 +599,7 @@ class DownloadsPage(QWidget):
         if voices:
             parts.append(f"{voices} {plural(voices, 'озвучка', 'озвучки', 'озвучек')}")
         parts.append(f"плеер {info.get('player') or '—'}")
-        self.found_meta.setText(" · ".join(parts))
+        self.found_meta.setText(", ".join(parts))
         poster = info.get("poster") or ""
         if poster != getattr(self, "_poster_url", None):
             self._poster_url = poster
@@ -648,6 +652,7 @@ class DownloadsPage(QWidget):
         self.queue_list.clear()
         for job in jobs.pending:
             self.queue_list.addItem(job.title)
+        self.queue_list.setFixedHeight(40 * min(3, max(1, len(jobs.pending))))
         self.queue_box.setVisible(bool(jobs.pending))
         self.queue_title.setText(f"Очередь, {len(jobs.pending)}")
         self.queue_start.setText("Продолжить очередь" if jobs.queue_paused else "Запустить очередь")
@@ -669,7 +674,7 @@ class DownloadsPage(QWidget):
         text = f"Качается {running} из {jobs.settings.get('max_jobs', 3)}"
         speed = jobs.total_speed()
         if speed > 0:
-            text += f"  ·  {speed / 1048576:.1f} МБ/с"
+            text += f", {speed / 1048576:.1f} МБ/с"
         self.slots.setText(text)
 
     def start_pending_now(self):

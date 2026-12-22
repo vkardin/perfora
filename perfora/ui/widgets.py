@@ -1,10 +1,9 @@
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QVBoxLayout, QWidget)
 
 from .. import theme
-from ..theme import GLYPH
 
 
 def label(text="", name=None, wrap=False, parent=None):
@@ -28,9 +27,69 @@ def button(text, slot=None, name=None, tip=None):
     return widget
 
 
-def icon_button(glyph, tip, slot=None, danger=False):
-    widget = button(GLYPH[glyph], slot, "IconDanger" if danger else "Icon", tip)
+# Icons are drawn here on a 24x24 grid, so they look the same on every Windows.
+ICONS = {
+    "pause": [("fill", (6.5, 5, 4, 14)), ("fill", (13.5, 5, 4, 14))],
+    "play": [("solid", ((7.5, 4.5), (19.5, 12), (7.5, 19.5)))],
+    "cancel": [("line", ((6, 6), (18, 18))), ("line", ((18, 6), (6, 18)))],
+    "folder": [("shape", ((3.5, 19), (3.5, 5.5), (9.5, 5.5), (11.5, 8), (20.5, 8), (20.5, 19)))],
+    "delete": [("line", ((4.5, 7), (19.5, 7))), ("line", ((9.5, 7), (9.5, 4), (14.5, 4), (14.5, 7))),
+               ("line", ((6.5, 7), (7.5, 20), (16.5, 20), (17.5, 7)))],
+    "refresh": [("arc", (4.5, 4.5, 15, 15, 40, 280)), ("line", ((18.8, 3.4), (18, 7.6), (13.8, 7)))],
+    "picture": [("shape", ((3.5, 5), (20.5, 5), (20.5, 19), (3.5, 19))),
+                ("line", ((4, 17), (9, 11.5), (13, 15.5), (16, 13), (20, 17)))],
+    "paste": [("shape", ((5.5, 5.5), (18.5, 5.5), (18.5, 20.5), (5.5, 20.5))), ("fill", (8.5, 3.2, 7, 4.6))],
+    "copy": [("shape", ((8.5, 8.5), (19.5, 8.5), (19.5, 20.5), (8.5, 20.5))),
+             ("line", ((15.5, 8), (15.5, 3.5), (4.5, 3.5), (4.5, 15.5), (8, 15.5)))],
+}
+
+
+def draw_icon(name, colour, scale=2):
+    picture = QPixmap(24 * scale, 24 * scale)
+    picture.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(picture)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(scale, scale)
+    pen = QPen(QColor(colour), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    for kind, data in ICONS[name]:
+        painter.setPen(Qt.PenStyle.NoPen if kind in ("fill", "solid") else pen)
+        painter.setBrush(QColor(colour) if kind in ("fill", "solid") else Qt.BrushStyle.NoBrush)
+        if kind == "fill":
+            painter.drawRoundedRect(QRectF(*data), 1, 1)
+        elif kind == "arc":
+            painter.drawArc(QRectF(*data[:4]), data[4] * 16, data[5] * 16)
+        else:
+            points = QPolygonF([QPointF(x, y) for x, y in data])
+            painter.drawPolyline(points) if kind == "line" else painter.drawPolygon(points)
+    painter.end()
+    return picture
+
+
+class IconButton(QPushButton):
+    def __init__(self, name, colour, hover):
+        super().__init__()
+        self.rest, self.over = QIcon(draw_icon(name, colour)), QIcon(draw_icon(name, hover))
+        self.setObjectName("Icon")
+        self.setIconSize(QSize(18, 18))
+        self.setIcon(self.rest)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def enterEvent(self, event):
+        self.setIcon(self.over)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.setIcon(self.rest)
+        super().leaveEvent(event)
+
+
+def icon_button(name, tip, slot=None, danger=False, colour=theme.SCREEN_DIM):
+    hover = theme.SAFELIGHT if danger else (theme.SCREEN if colour == theme.SCREEN_DIM else colour)
+    widget = IconButton(name, colour, hover)
+    widget.setToolTip(tip)
     widget.setAccessibleName(tip)
+    if slot:
+        widget.clicked.connect(slot)
     return widget
 
 
@@ -84,132 +143,123 @@ class Segmented(QWidget):
 
 
 class FilmStrip(QWidget):
-    """Progress as a strip of film: one frame per episode (or 24 frames for a single file)."""
+    """A strip of film from edge to edge: one frame per episode (or 24 for a single file). A frame lights up
+    from left to right while its episode arrives; with room to spare the frames carry the episode numbers."""
+    TALL, LOW = 76, 40
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, inset=theme.MARGIN):
         super().__init__(parent)
+        self.inset = inset
         self.frames = []
+        self.names = []
         self.paused = False
-        self.setMinimumHeight(30)
-        self.setMaximumHeight(30)
+        self.numbered = False
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(self.TALL)
 
-    def set_frames(self, frames, paused=False):
-        if frames == self.frames and paused == self.paused:
+    def set_frames(self, frames, paused=False, numbered=False, tall=True):
+        height = self.TALL if tall else self.LOW
+        if (frames, paused, numbered, height) == (self.frames, self.paused, self.numbered, self.height()):
             return                       # nothing new: skip the repaint
-        self.frames = frames
-        self.paused = paused
+        self.frames, self.paused, self.numbered = frames, paused, numbered
+        self.setFixedHeight(height)
+        self.update()
+
+    def set_names(self, names):
+        """Words on lit frames instead of progress — the first screen."""
+        self.names = names
+        self.frames = [(1.0, "active")] * len(names)
         self.update()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         width, height = self.width(), self.height()
-        base = QPainterPath()
-        base.addRoundedRect(QRectF(0, 0, width, height), 4, 4)
+        tall = height >= self.TALL
+        painter.fillRect(0, 0, width, height, STRIP["film"])
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillPath(base, STRIP_COLORS["film"])
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)   # the rest is plain rectangles
-        # sprocket holes along both edges
-        hole = STRIP_COLORS["hole"]
-        for x in range(6, width - 4, 11):
-            painter.fillRect(x, 3, 5, 3, hole)
-            painter.fillRect(x, height - 6, 5, 3, hole)
+        painter.setPen(Qt.PenStyle.NoPen)
+        # perforation along both edges: the hall shows through
+        painter.setBrush(STRIP["hole"])
+        hole_w, hole_h, step, edge = (9, 6, 18, 4) if tall else (5, 3, 11, 2)
+        for x in range(self.inset % step, width, step):
+            painter.drawRoundedRect(QRectF(x, edge, hole_w, hole_h), 1.5, 1.5)
+            painter.drawRoundedRect(QRectF(x, height - edge - hole_h, hole_w, hole_h), 1.5, 1.5)
         frames = self.frames or EMPTY_FRAMES
         count = len(frames)
-        gap = 3 if count <= 40 else 1
-        left, top, bottom = 6, 9, height - 9
-        usable = width - 12 - gap * (count - 1)
-        frame_width = max(2.0, usable / count)
-        complete = all(fill >= 1.0 for fill, _ in frames)
+        gap = (5 if tall else 3) if count <= 40 else 1
+        top = edge * 2 + hole_h
+        frame_height = height - top * 2
+        left = self.inset
+        frame_width = max(1.5, (width - left * 2 - gap * (count - 1)) / count)
+        if count < 24 and not self.names:
+            frame_width = min(frame_width, frame_height * 2.2)     # the rest of the strip is a blank leader
+        finished = all(fill >= 1.0 for fill, _ in frames) and not self.names
+        font = QFont(theme.DISPLAY_FAMILY)
+        font.setPixelSize(15 if self.names else (18 if tall else 12))
+        painter.setFont(font)
+        radius = 2 if frame_width > 8 else 0
         for index, (fill, state) in enumerate(frames):
-            x = left + index * (frame_width + gap)
-            rect = QRectF(x, top, frame_width, bottom - top)
-            painter.fillRect(rect, STRIP_COLORS["frame"])
+            rect = QRectF(left + index * (frame_width + gap), top, frame_width, frame_height)
             if state == "error":
-                painter.fillRect(rect, STRIP_COLORS["error"])
-                continue
-            if fill <= 0:
-                continue
-            if complete:
-                color = STRIP_COLORS["complete"]
+                colour = STRIP["error"]
+                fill = 1.0
+            elif finished:
+                colour = STRIP["finished"]
             elif self.paused or state == "stopped":
-                color = STRIP_COLORS["stopped"]
+                colour = STRIP["paused"]
             else:
-                color = STRIP_COLORS["active"]
-            painter.fillRect(QRectF(x, top, frame_width * min(1.0, fill), bottom - top), color)
+                colour = STRIP["lit"]
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(STRIP["frame"])
+            painter.drawRoundedRect(rect, radius, radius)
+            lit = QRectF(rect.x(), rect.y(), frame_width * min(1.0, fill), frame_height)
+            if fill > 0:
+                painter.setBrush(colour)
+                painter.drawRoundedRect(lit, radius, radius)
+            text = self.names[index] if self.names else (str(index + 1) if self.numbered else "")
+            if not text or painter.fontMetrics().horizontalAdvance(text) > frame_width - 4:
+                continue
+            painter.setPen(STRIP["dark_text"])
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+            if fill > 0:
+                painter.save()
+                painter.setClipRect(lit)
+                painter.setPen(STRIP["ink"])
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+                painter.restore()
         painter.end()
 
 
-STRIP_COLORS = {
-    "film": QColor(theme.FILM), "hole": QColor("#3a342c"), "frame": QColor("#2a2520"),
-    "error": QColor(theme.SAFELIGHT), "complete": QColor(theme.SAGE), "stopped": QColor("#9a7a45"),
-    "active": QColor(theme.TUNGSTEN),
+STRIP = {
+    "film": QColor(theme.FILM), "hole": QColor(theme.HALL), "frame": QColor(theme.FRAME),
+    "error": QColor(theme.SAFELIGHT), "finished": QColor(theme.SCREEN), "paused": QColor("#94743a"),
+    "lit": QColor(theme.LAMP), "ink": QColor(theme.LAMP_INK), "dark_text": QColor("#8d7f66"),
 }
 EMPTY_FRAMES = [(0.0, "empty")] * 24
 
 
 class NavButton(QPushButton):
-    """Sidebar item: icon and name side by side, the shortcut in the tooltip."""
+    """Sidebar item: a word, with the number of running downloads after it."""
 
-    def __init__(self, glyph, text):
-        super().__init__()
-        name, _, shortcut = text.partition("  ")
+    def __init__(self, text):
+        self.name, _, shortcut = text.partition("  ")
+        super().__init__(self.name)
         self.setObjectName("Nav")
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"{name} ({shortcut})" if shortcut else name)
-        self.setAccessibleName(name)
-        self.setFixedHeight(38)
+        self.setToolTip(f"{self.name} ({shortcut})" if shortcut else self.name)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(12, 0, 10, 0)
-        row.setSpacing(12)
-        self.glyph = label(GLYPH[glyph], "NavGlyph")
-        self.glyph.setFixedWidth(18)
-        self.glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.text = label(name, "NavText")
-        self.badge = label("", "NavBadge")
-        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.badge.hide()
-        for widget in (self.glyph, self.text, self.badge):
-            widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        row.addWidget(self.glyph)
-        row.addWidget(self.text, 1)
-        row.addWidget(self.badge)
-        self.toggled.connect(self._restyle)
-        self._restyle(False)
-
-    def _restyle(self, active):
-        for widget in (self.glyph, self.text):
-            widget.setProperty("active", bool(active))
-            widget.style().unpolish(widget)
-            widget.style().polish(widget)
-
-    def enterEvent(self, event):
-        for widget in (self.glyph, self.text):
-            widget.setProperty("hover", True)
-            widget.style().unpolish(widget)
-            widget.style().polish(widget)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        for widget in (self.glyph, self.text):
-            widget.setProperty("hover", False)
-            widget.style().unpolish(widget)
-            widget.style().polish(widget)
-        super().leaveEvent(event)
 
     def set_badge(self, value):
-        self.badge.setText(str(value))
-        self.badge.setVisible(bool(value))
+        self.setText(f"{self.name}  {value}" if value else self.name)
 
 
 class Row(QFrame):
     """A list row with a hairline under it — lists are rows, not a pile of cards."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, name="Row"):
         super().__init__(parent)
-        self.setObjectName("Row")
+        self.setObjectName(name)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.on_double_click = None
 
@@ -230,30 +280,24 @@ class EmptyState(QWidget):
 
 
 class EmptyDownloads(QWidget):
-    """First screen of the app: what to do and where it works, without a wall of text."""
+    """First screen of the app: the strip shows where it works, one line says what to do."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 36, 0, 28)
-        layout.setSpacing(10)
-        glyph = label(GLYPH["film"], "EmptyGlyph")
-        layout.addWidget(glyph)
-        layout.addWidget(label("Вставь ссылку — остальное Perfora сделает сама", "Section"))
-        layout.addWidget(label("Фильмы и сериалы с любого онлайн-кинотеатра: сезон, серии и озвучка на выбор, "
-                               "без рекламы. А ещё видео и плейлисты. Можно качать несколько сразу, скопированная "
-                               "ссылка подставится сама, когда вернёшься в окно.", "Empty", wrap=True))
-        chips = QHBoxLayout()
-        chips.setSpacing(6)
-        for name in ("Rezka", "онлайн-кинотеатры", "YouTube", "VK Видео", "Rutube", "Twitch", "SoundCloud"):
-            chips.addWidget(label(name, "Chip"))
-        chips.addStretch(1)
-        layout.addLayout(chips)
-        keys = QHBoxLayout()
-        keys.setSpacing(6)
-        for key, text in (("Enter", "скачать"), ("Ctrl+V", "вставить"), ("Esc", "очистить")):
-            keys.addWidget(label(key, "Kbd"))
-            keys.addWidget(label(text, "Hint"))
-            keys.addSpacing(10)
-        keys.addStretch(1)
-        layout.addLayout(keys)
+        layout.setContentsMargins(0, 34, 0, 28)
+        layout.setSpacing(0)
+        strip = FilmStrip()
+        strip.setFixedHeight(104)
+        strip.set_names(["Rezka", "Кинотеатры", "YouTube", "VK Видео", "Rutube", "SoundCloud"])
+        layout.addWidget(strip)
+        text = QVBoxLayout()
+        text.setContentsMargins(theme.MARGIN, 26, theme.MARGIN, 0)
+        text.setSpacing(8)
+        text.addWidget(label("Вставь ссылку, и плёнка побежит", "Section"))
+        about = label("Сезон, серии и озвучка на выбор, реклама не скачивается. Можно качать несколько сразу. "
+                      "Скопированная ссылка подставится сама, когда вернёшься в окно.", "Empty", wrap=True)
+        about.setMaximumWidth(620)
+        text.addWidget(about)
+        text.addWidget(label("Enter скачивает, Esc очищает поле.", "Hint"))
+        layout.addLayout(text)

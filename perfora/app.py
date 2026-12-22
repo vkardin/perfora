@@ -18,11 +18,14 @@ def main():
 
     from . import theme
     from .ui.main_window import MainWindow
+    from .workers import DATA_DIR, PACKAGE_DIR, ROOT_DIR
 
     app = QApplication(sys.argv)
     app.setApplicationName("Perfora")
     app.setStyle("Fusion")
-    app.setStyleSheet(theme.stylesheet())
+    fonts = PACKAGE_DIR / "assets" / "fonts"
+    theme.load_fonts(fonts if fonts.is_dir() else ROOT_DIR / "perfora" / "assets" / "fonts")
+    app.setStyleSheet(theme.with_images(theme.stylesheet(), DATA_DIR / "ui"))
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

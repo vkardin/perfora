@@ -9,14 +9,14 @@ from PySide6.QtCore import QFile, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPen, QGuiApplication, QIcon, QImageReader, QPainter, QTextCursor, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QListView, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QScrollArea, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from .. import VERSION, theme
 from ..core import converter, library
 from ..core.runner import OneShot
 from ..core.subscriptions import when
 from ..workers import DATA_DIR, worker_command
-from .widgets import Row, Segmented, button, icon_button, label, page_header
+from .widgets import FilmStrip, Row, Segmented, button, icon_button, label, page_header
 
 THUMBS = DATA_DIR / "thumbs"
 
@@ -46,7 +46,7 @@ class Page(QWidget):
         self.ctx = ctx
         self.setObjectName("Page")
         self.outer = QVBoxLayout(self)
-        self.outer.setContentsMargins(28, 22, 28, 14)
+        self.outer.setContentsMargins(theme.MARGIN, 18, theme.MARGIN, 14)
         self.outer.setSpacing(14)
         self.outer.addLayout(page_header(title, lead))
 
@@ -349,7 +349,7 @@ class HistoryPage(Page):
                 meta.append("файлы удалены")
         if watched:
             meta.append(f"просмотрено: {watched}" if len(files) != 1 else "просмотрено")
-        text.addWidget(label(" · ".join(part for part in meta if part), "MediaMeta", wrap=True))
+        text.addWidget(label(", ".join(part for part in meta if part), "MediaMeta", wrap=True))
         layout.addLayout(text, 1)
         if files:
             layout.addWidget(icon_button("play", "Смотреть: открыть первое непросмотренное",
@@ -526,12 +526,12 @@ class LibraryPage(Page):
     KINDS = {"series": "сериал", "film": "фильм", "audio": "звук"}
 
     def describe(self, item):
-        """Tile caption with the watched state: «сериал, 10 файлов · ✓ 4 из 10»."""
+        """Tile caption with the watched state: «сериал, 10 файлов, просмотрено 4 из 10»."""
         title = item.data(Qt.ItemDataRole.UserRole)
         meta = self.KINDS[title.kind] + (f", {len(title.files)} файлов" if len(title.files) > 1 else "")
         seen = self.ctx.watched.count(title.files)
         if seen:
-            meta = self.KINDS[title.kind] + (" · ✓" if len(title.files) == 1 else f" · ✓ {seen} из {len(title.files)}")
+            meta = self.KINDS[title.kind] + (", просмотрено" if len(title.files) == 1 else f", просмотрено {seen} из {len(title.files)}")
         item.setText(f"{title.name}\n{meta}")
         base = item.data(BASE_ICON)
         if base is not None:
@@ -745,24 +745,24 @@ def watched_icon(icon, seen, total, size):
     clip.addRoundedRect(QRectF(0, 0, width, height), 12, 12)
     painter.setClipPath(clip)
     if seen >= total:
-        painter.fillRect(canvas.rect(), QColor(18, 16, 14, 120))
+        painter.fillRect(canvas.rect(), QColor(23, 19, 13, 120))
         radius = 26
         center_x, center_y = width - radius - 14, radius + 14
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(theme.SAGE))
+        painter.setBrush(QColor(theme.SCREEN))
         painter.drawEllipse(center_x - radius, center_y - radius, radius * 2, radius * 2)
         mark = QPainterPath()
         mark.moveTo(center_x - 11, center_y + 1)
         mark.lineTo(center_x - 3, center_y + 9)
         mark.lineTo(center_x + 12, center_y - 8)
-        painter.setPen(QPen(QColor(theme.FILM), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+        painter.setPen(QPen(QColor(theme.LAMP_INK), 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                             Qt.PenJoinStyle.RoundJoin))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(mark)
     else:
         bar = 10
-        painter.fillRect(QRectF(0, height - bar, width, bar), QColor(18, 16, 14, 200))
-        painter.fillRect(QRectF(0, height - bar, width * seen / total, bar), QColor(theme.TUNGSTEN))
+        painter.fillRect(QRectF(0, height - bar, width, bar), QColor(23, 19, 13, 200))
+        painter.fillRect(QRectF(0, height - bar, width * seen / total, bar), QColor(theme.LAMP))
     painter.end()
     result = _WATCHED[key] = QIcon(canvas)
     return result
@@ -826,15 +826,15 @@ def poster_pixmap(path, name, size):
         painter.drawPixmap(-(scaled.width() - width) // 2, 0 if scaled.height() > height * 1.2 else
                            -(scaled.height() - height) // 2, scaled)
     else:
-        painter.fillRect(0, 0, width, height, QColor(theme.SURFACE))
-        hole = QColor(theme.LINE)
+        painter.fillRect(0, 0, width, height, QColor(theme.FILM))
+        hole = QColor(theme.HALL)
         for y in range(16, height - 10, 30):
             painter.fillRect(QRectF(10, y, 12, 16), hole)
             painter.fillRect(QRectF(width - 22, y, 12, 16), hole)
-        painter.setPen(QColor(theme.TUNGSTEN))
+        painter.setPen(QColor(theme.LAMP))
         font = QFont(theme.DISPLAY_FAMILY)
         font.setPixelSize(int(height * 0.32))
-        font.setBold(True)
+        font.setWeight(QFont.Weight.Bold)
         painter.setFont(font)
         painter.drawText(QRectF(0, 0, width, height), Qt.AlignmentFlag.AlignCenter, (name[:1] or "?").upper())
     painter.end()
@@ -864,8 +864,7 @@ class ConverterPage(Page):
         self.list.setAcceptDrops(True)
         self.setAcceptDrops(True)
         self.outer.addWidget(self.list, 1)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1000)
+        self.progress = FilmStrip(inset=8)
         self.progress.hide()
         self.outer.addWidget(self.progress)
         self.state = label("Перетащи файлы сюда или нажми «Добавить файлы».", "Hint")
@@ -933,10 +932,13 @@ class ConverterPage(Page):
         self.task = OneShot(converter.command(self.ctx.ffmpeg, source, preset), None, self)
         self.task.line.connect(self.on_line)
         self.task.finished.connect(self.on_done)
-        self.progress.setValue(0)
+        self.show_progress(0)
         self.progress.show()
         self.state.setText(f"{Path(source).name}: начинаю…")
         self.task.start()
+
+    def show_progress(self, share):
+        self.progress.set_frames([(max(0.0, min(1.0, share * 24 - i)), "active") for i in range(24)])
 
     def on_line(self, line):
         duration = converter.parse_duration(line)
@@ -946,7 +948,7 @@ class ConverterPage(Page):
         position = converter.parse_position(line)
         if position is not None and self.duration:
             share = min(1.0, position / self.duration)
-            self.progress.setValue(int(share * 1000))
+            self.show_progress(share)
             self.state.setText(f"{Path(self.files[self.current]).name}: {share * 100:.0f}%")
         elif "Error" in line or "Invalid" in line:
             self.ctx.log(line + "\n")
@@ -954,7 +956,7 @@ class ConverterPage(Page):
     def on_done(self, code):
         item = self.list.item(self.current)
         if item:
-            item.setText(("✓ " if code == 0 else "✗ ") + Path(self.files[self.current]).name)
+            item.setText(Path(self.files[self.current]).name + (", готово" if code == 0 else ", не получилось"))
         if code != 0:
             self.ctx.log(f"Конвертация не удалась: {self.files[self.current]} (код {code})\n")
             if self.start_button.text() == "Остановить" and code in (1, -1) and not self.queue:

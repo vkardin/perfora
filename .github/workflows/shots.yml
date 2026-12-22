@@ -1,8 +1,6 @@
 name: shots
 on:
   workflow_dispatch:
-  push:
-    branches: [strip]
 permissions:
   contents: write
 jobs:

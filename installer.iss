@@ -1,7 +1,7 @@
 ; Perfora installer (Inno Setup 6). Built by build_exe.bat:
-;   ISCC.exe /DMyVersion=5.1.0 /DSourceDir=dist\Perfora-5.1.0-win64 installer.iss
+;   ISCC.exe /DMyVersion=5.1.1 /DSourceDir=dist\Perfora-5.1.1-win64 installer.iss
 #ifndef MyVersion
-  #define MyVersion "5.1.0"
+  #define MyVersion "5.1.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "dist\Perfora-" + MyVersion + "-win64"

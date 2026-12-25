@@ -1078,6 +1078,7 @@ class LogPage(Page):
         self.text = QPlainTextEdit()
         self.text.setObjectName("Log")
         self.text.setReadOnly(True)
+        self.text.setPlaceholderText("Пока пусто. Здесь появится ход загрузок и ошибки, если что-то пойдёт не так.")
         self.text.setMaximumBlockCount(4000)
         self.outer.addWidget(self.text, 1)
         self._buffer = []

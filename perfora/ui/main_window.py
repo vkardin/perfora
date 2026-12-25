@@ -107,7 +107,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, 1)
 
         bar = QStatusBar()
-        self.status_label = QLabel("Готово")
+        self.status_label = QLabel("")
         self.status_label.setContentsMargins(22, 0, 0, 0)
         bar.addWidget(self.status_label, 1)
         self.folder_label = QLabel()
